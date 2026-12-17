@@ -3,10 +3,10 @@
 项目仓库：<https://github.com/Eloch007/WirelessBatteryTray>
 
 本文说明如何用 **SignPath Foundation** 的免费开源代码签名，为正式发布的
-`WirelessBatteryTray.exe`、`Install.ps1` 和 `Uninstall.ps1` 添加 Authenticode 签名。
+`WirelessBatteryTray.exe`、`Install.ps1`、`SetupWizard.ps1` 和 `Uninstall.ps1` 添加 Authenticode 签名。
 
 > 当前状态：工作流、artifact configuration 和文档已经加入仓库；**仍需在 SignPath 申请、
-> 完成项目配置并在 GitHub 填写 Secret/变量**。在这些完成前，现有的 v2.4.0 Release 仍是
+> 完成项目配置并在 GitHub 填写 Secret/变量**。在这些完成前，现有的 Release 仍是
 > 未签名构建；正式签名将在下一次成功的 signed release 工作流中产生。
 
 ## 1. 申请 SignPath Foundation
@@ -48,6 +48,9 @@
        <powershell-file path="Install.ps1">
          <authenticode-sign/>
        </powershell-file>
+       <powershell-file path="SetupWizard.ps1">
+         <authenticode-sign/>
+       </powershell-file>
        <powershell-file path="Uninstall.ps1">
          <authenticode-sign/>
        </powershell-file>
@@ -87,11 +90,11 @@ GitHub → **Actions** → **SignPath signed release** → **Run workflow**（�
 工作流会：
 
 1. 用 `build.ps1` 构建并运行 131 项测试；
-2. 把 `dist\WirelessBatteryTray.exe`、`dist\Install.ps1`、`dist\Uninstall.ps1`
+2. 把 `dist\WirelessBatteryTray.exe`、`dist\Install.ps1`、`dist\SetupWizard.ps1`、`dist\Uninstall.ps1`
    作为 GitHub Actions artifact 上传；
 3. 通过 `signpath/github-action-submit-signing-request@v3` 提交签名请求；
 4. 等待 SignPath 审批（一次签名请求最长等待 3600 秒；SignPath 通知后请及时批准）；
-5. 下载签名后的文件，用 `Get-AuthenticodeSignature` 验证三个文件的 `Status` 为 `Valid`；
+5. 下载签名后的文件，用 `Get-AuthenticodeSignature` 验证四个文件的 `Status` 为 `Valid`；
 6. 用签名后的文件重新打包 `release\*.zip`，并上传为工作流 artifact；
 7. 手动运行（不是 tag）不会创建 GitHub Release，只生成签名后的 artifact 供检查。
 
@@ -100,8 +103,8 @@ GitHub → **Actions** → **SignPath signed release** → **Run workflow**（�
 推送一个版本 tag，例如：
 
 ```powershell
-git tag v2.4.1
-git push origin v2.4.1
+git tag v2.5.1
+git push origin v2.5.1
 ```
 
 tag 触发相同构建、签名、校验和打包流程；成功后会自动创建（或更新）对应的
@@ -112,7 +115,7 @@ GitHub Release 并上传安装包、源码包和 SHA256SUMS。
 
 ## 5. 签名范围与边界
 
-- 签名清单：`WirelessBatteryTray.exe`、`Install.ps1`、`Uninstall.ps1`
+- 签名清单：`WirelessBatteryTray.exe`、`Install.ps1`、`SetupWizard.ps1`、`Uninstall.ps1`
 - `安装.cmd` / `卸载.cmd` 只是几行启动器，目前**不在** SignPath 的签名清单内
 - SignPath Foundation 的证书签发给 SignPath Foundation，因此签名发布者会显示为
   SignPath Foundation，而不是个人开发者

@@ -84,17 +84,21 @@ function Copy-WithUtf8Bom([string]$Source, [string]$Destination) {
 # Assemble the ready-to-run installation folder in dist\.
 Copy-WithUtf8Bom -Source (Join-Path $root 'Install.ps1') -Destination (Join-Path $dist 'Install.ps1')
 Copy-WithUtf8Bom -Source (Join-Path $root 'Uninstall.ps1') -Destination (Join-Path $dist 'Uninstall.ps1')
+Copy-WithUtf8Bom -Source (Join-Path $root 'SetupWizard.ps1') -Destination (Join-Path $dist 'SetupWizard.ps1')
 foreach ($name in @('安装.cmd', '卸载.cmd', 'README.md', 'LICENSE', 'LICENSES.md')) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $dist $name) -Force
 }
 $distShots = Join-Path $dist 'screenshots'
 New-Item -ItemType Directory -Force -Path $distShots | Out-Null
-foreach ($shot in @('preview-live.png', 'tray-actual.png')) {
+foreach ($shot in @('preview-live.png', 'tray-actual.png', 'setup-wizard.png')) {
     $candidate = Join-Path $root ('screenshots\' + $shot)
     if (Test-Path -LiteralPath $candidate) {
         Copy-Item -LiteralPath $candidate -Destination (Join-Path $distShots $shot) -Force
     }
 }
+$distAssets = Join-Path $dist 'assets'
+New-Item -ItemType Directory -Force -Path $distAssets | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'assets\app.png') -Destination (Join-Path $distAssets 'app.png') -Force
 
 Write-Host ''
 Write-Host ('构建完成：' + $exe)

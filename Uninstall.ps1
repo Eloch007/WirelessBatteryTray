@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Quiet,
     [switch]$KeepData
@@ -6,11 +6,31 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $appName = '无线设备电量'
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\WirelessBatteryTray'
 $dataDir = Join-Path $env:LOCALAPPDATA 'WirelessBatteryTray'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) ($appName + '.lnk')
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WirelessBatteryTray'
+$installDir = $null
+try {
+    $registration = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop
+    if ($registration.InstallLocation) {
+        $installDir = [IO.Path]::GetFullPath($registration.InstallLocation.Trim()).TrimEnd('\')
+    }
+} catch { }
+if ([string]::IsNullOrWhiteSpace($installDir)) {
+    # The uninstaller is normally run from the chosen install folder. The default path keeps
+    # older v1-v2.4 installations (which did not store a custom location) working.
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'WirelessBatteryTray.exe')) {
+        $installDir = $PSScriptRoot
+    } else {
+        $installDir = Join-Path $env:LOCALAPPDATA 'Programs\WirelessBatteryTray'
+    }
+}
+$pathRoot = [IO.Path]::GetPathRoot($installDir)
+if ([string]::IsNullOrWhiteSpace($installDir) -or $installDir -eq $pathRoot.TrimEnd('\')) {
+    Write-Host '卸载信息中的安装路径无效，已取消卸载。' -ForegroundColor Red
+    exit 1
+}
 
 if (-not $Quiet) {
     $answer = Read-Host "确定要卸载 $appName 吗？输入 Y 后按回车继续"

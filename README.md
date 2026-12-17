@@ -1,10 +1,10 @@
-# 无线设备电量（WirelessBatteryTray）v2.4.0
+# 无线设备电量（WirelessBatteryTray）v2.5.0
 
 一个轻量、离线的 Windows 任务栏通知区域小工具：**自动识别 2.4G USB 接收器连接的无线鼠标、键盘、耳机等设备，并在任务栏上显示电量**。左键单击托盘图标打开电量面板；图标本身直接显示当前最低电量。
 
 ![电量面板：本机实测 GameSir 52% / Razer 95%](screenshots/preview-live.png)
 
-> 截图为 v2.4.0 同一界面在本机实测的读数：新接入的 GameSir 无线手柄 52%，Razer Viper V2 Pro 95%。
+> 截图为 v2.5.0 同一界面在本机实测的读数：新接入的 GameSir 无线手柄 52%，Razer Viper V2 Pro 95%。
 
 ![任务栏托盘图标实测：绿色 52%](screenshots/tray-actual.png)
 
@@ -14,7 +14,7 @@
 
 Download the latest Windows release from [GitHub Releases](https://github.com/Eloch007/WirelessBatteryTray/releases/latest).
 
-This project uses the SignPath Foundation for code signing. The current v2.4.0 release predates the signing setup and is unsigned; signed releases will be published through the signed-release workflow after the SignPath Foundation application is approved.
+This project uses the SignPath Foundation for code signing. Releases published before SignPath Foundation approval are unsigned; signed releases will be published through the signed-release workflow after the application is approved.
 
 ## 这个版本改进了什么
 
@@ -61,6 +61,12 @@ This project uses the SignPath Foundation for code signing. The current v2.4.0 r
    - 设置、缓存和日志位于 `%LOCALAPPDATA%\WirelessBatteryTray`，升级时保留；旧版安装目录里不再使用的旧文件会随目录替换一起清除（安装目录内的 fallback `data\` 也会保留）。
    - 替换后重新写入开始菜单快捷方式、开机自启动项和卸载信息，卸载列表中的版本会更新为当前版本。
 
+6. **图形安装界面与自选安装路径（v2.5.0 新增）**
+   - 双击 `安装.cmd` 打开图形安装界面：可直接编辑路径或点「浏览...」选择文件夹，并选择是否安装后启动、是否随 Windows 自动启动。
+   - 默认安装到 `%LOCALAPPDATA%\Programs\WirelessBatteryTray`；也可以安装到例如 `D:\Apps\WirelessBatteryTray`。
+   - 只会替换空文件夹或旧版本安装目录，不会用安装包覆盖无关的非空文件夹；选择没有写入权限的路径（如未提权时的 `Program Files`）会提示失败，请换一个用户可写目录。
+   - 从旧位置安装到新位置时，旧进程会先关闭，成功后清理旧安装目录并保留设置与缓存，不会留下两份安装。
+
 ## 支持设备与真实边界
 
 **2.4G 无线设备没有统一的系统电量接口。** 每个品牌使用自己的 USB HID 私有协议，有些廉价接收器根本不提供电量数据。因此没有任何程序能在不针对协议实现的情况下保证“识别所有品牌”；本工具的策略是：
@@ -104,15 +110,27 @@ This project uses the SignPath Foundation for code signing. The current v2.4.0 r
 - **131 项单元测试全部通过**（Razer、Evision、GameSir、CompX、AULA、Logitech 协议辅助逻辑、未覆盖设备报告、JSON、缓存与设置）。
 - 界面在 175% 缩放下经 CUA 截图验证；刷新、关闭、再次唤起正常。
 - 最终安装版运行在用户目录中，托盘图标已实际注册并显示 52%（见上方任务栏截图）；系统托盘设置中该图标为显示状态（`IsPromoted=1`）。
-- 实际替换安装测试：在 v2.3.0 运行中直接运行 v2.4.0 安装程序，旧进程被关闭，人为放置的两个旧版遗留文件被清除，`settings.json` 哈希保持不变，缓存保留；只运行一个 v2.4.0 进程，卸载项 `DisplayVersion=2.4.0`，开始菜单快捷方式与 Run 启动项均指向安装目录，未留下 stage/backup 目录。
+- 实际替换安装测试：在旧版本运行中直接运行安装程序，旧进程被关闭，人为放置的旧版遗留文件被清除，`settings.json` 哈希保持不变，缓存保留；只运行一个新版进程，卸载项版本、开始菜单快捷方式和 Run 启动项均指向当前安装目录，未留下 stage/backup 目录。
+- v2.5.0 图形安装界面实测（175% DPI）：在界面中输入 `D:\Apps\WirelessBatteryTray` 并点击「安装」；旧 `%LOCALAPPDATA%` 安装目录被清理，新版安装到新路径，注册表 `InstallLocation`、Run 启动项和快捷方式全部指向新路径，设置和缓存保留。使用自定义路径下的 `Uninstall.ps1 -KeepData` 成功卸载：安装目录、快捷方式、卸载项和启动项被清理，数据保留。
 - 安装/卸载流程验证通过；安装包、源码包均从零解压/构建验证。
 
 ## 安装与使用
 
-1. 完整解压 `无线设备电量-安装包-v2.4.0.zip`。
-2. 双击 **`安装.cmd`**（会复制到 `%LOCALAPPDATA%\Programs\WirelessBatteryTray`、创建开始菜单快捷方式、登记卸载项、启用开机自启动并启动程序；无需管理员权限）。
-   - **已经安装旧版本时直接运行新版 `安装.cmd` 即可**：会自动关闭旧版、替换旧安装目录并保留设置/缓存，然后启动新版本；在“设置 → 应用”的已安装应用中仍是同一个「无线设备电量」条目，不会多出一个版本。
+1. 完整解压 `无线设备电量-安装包-v2.5.0.zip`。
+2. 双击 **`安装.cmd`**，在弹出的安装界面里确认或修改安装位置，然后点击「安装」。
+   - 默认位置：`%LOCALAPPDATA%\Programs\WirelessBatteryTray`（当前用户可写，无需管理员权限）。
+   - 点击「浏览...」选择空文件夹或新建子文件夹；也可以直接编辑路径，例如 `D:\Apps\WirelessBatteryTray`。
+   - 安装器不会覆盖非空且不是旧版本的其他文件夹；若选择 `C:\Program Files` 等需要管理员权限的目录，普通权限下会提示失败，请改用可写目录或右键以管理员身份运行安装器。
+   - 可勾选「安装完成后启动程序」和「随 Windows 自动启动」。
+   - **已安装旧版本时直接运行新版 `安装.cmd` 即可**：会先关闭旧版、替换旧安装目录或清理旧位置，并保留设置/缓存，然后启动新版本；在“设置 → 应用”的已安装应用中仍是同一个「无线设备电量」条目，不会多出一个版本。
    - 需要先退出旧版时，可在旧版托盘图标右键菜单选择「退出」后重新运行安装程序。
+
+   ![v2.5.0 安装界面：可以自由选择安装路径](screenshots/setup-wizard.png)
+
+   > 示例图：在路径框中直接填 `D:\Apps\WirelessBatteryTray`，或点击「浏览...」选择文件夹；两个复选框控制安装后启动与开机自启动。
+
+   静默安装（自动化/脚本）：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -InstallDir "D:\Apps\WirelessBatteryTray" -Quiet -NoStart -NoAutoStart`。
+
 3. 在 SignPath 签名尚未生效前，首次运行可能遇到 Windows SmartScreen 提示；确认来源可信后选择「更多信息 → 仍要运行」，或使用源码自行构建。正式签名的申请与工作流配置见 [docs/SIGNPATH.md](https://github.com/Eloch007/WirelessBatteryTray/blob/main/docs/SIGNPATH.md)。
 4. **Windows 11 常把新托盘图标放进任务栏右下角的 `^`**：
    - 打开 **设置 → 个性化 → 任务栏 → 其他系统托盘图标**，启用「无线设备电量」；或
@@ -150,6 +168,7 @@ This project uses the SignPath Foundation for code signing. The current v2.4.0 r
 
 - **设置 → 应用 → 已安装的应用 → 无线设备电量 → 卸载**；或
 - 运行 `卸载.cmd` / `Uninstall.ps1`（`-Quiet` 静默，`-KeepData` 保留设置缓存）。
+- `Uninstall.ps1` 会从卸载注册项的 `InstallLocation` 读取安装位置，因此安装到自定义路径后也能正常卸载。
 
 ## 已知限制
 
@@ -160,7 +179,7 @@ This project uses the SignPath Foundation for code signing. The current v2.4.0 r
 - 不支持蓝牙设备；不支持 Windows 7/8.1 等已停止支持的旧系统（Win32 的 `GetDpiForWindow` 等接口自 Windows 10 1607 起可用）。
 - Logitech G 游戏耳机的 `0x1F20` ADC 电压曲线未实现，因此部分耳机不会显示；Logitech 休眠设备若接收器不回应 ping，本次扫描不会列出它（唤醒后下一轮自动出现）。
 - 设备休眠时电量是上次缓存，会在界面中用灰色和“休眠/上次读数”明确区分。
-- 当前 v2.4.0 的 Release 仍是未签名构建；仓库已加入 SignPath Foundation 签名工作流和 artifact configuration（见 [docs/SIGNPATH.md](https://github.com/Eloch007/WirelessBatteryTray/blob/main/docs/SIGNPATH.md)）。需要你在 SignPath 完成申请并配置 GitHub Secret/变量后，由 `.github/workflows/signpath-release.yml` 生成签名版本。签名范围内的文件是 `WirelessBatteryTray.exe`、`Install.ps1`、`Uninstall.ps1`；`安装.cmd` / `卸载.cmd` 目前不在签名清单中。在签名生效前，Smart App Control 仍可能阻止运行。
+- 当前 Release 仍是未签名构建；仓库已加入 SignPath Foundation 签名工作流和 artifact configuration（见 [docs/SIGNPATH.md](https://github.com/Eloch007/WirelessBatteryTray/blob/main/docs/SIGNPATH.md)）。需要你在 SignPath 完成申请并配置 GitHub Secret/变量后，由 `.github/workflows/signpath-release.yml` 生成签名版本。签名范围内的文件是 `WirelessBatteryTray.exe`、`Install.ps1`、`SetupWizard.ps1`、`Uninstall.ps1`；`安装.cmd` / `卸载.cmd` 目前不在签名清单中。在签名生效前，Smart App Control 仍可能阻止运行。
 
 ## 从源码构建
 
@@ -191,9 +210,11 @@ Windows PowerShell 5.1：`powershell -ExecutionPolicy Bypass -File .\build.ps1`�
 | `tests/DriverTests.cs` | 131 项单元测试 |
 | `tools/make_icon.py` | 生成 `assets/app.ico`（Pillow，仅开发时） |
 | `build.ps1`、`package.ps1` | 构建与打包 |
+| `SetupWizard.ps1` | 图形安装界面：选择安装路径、启动/自启动选项，调用 `Install.ps1 -InstallDir` |
+| `Install.ps1`、`Uninstall.ps1` | 支持自定义安装位置的安装/卸载脚本；`Install.ps1` 需要 `-InstallDir` 可静默指定目录 |
 | `.github/workflows/build.yml` | GitHub Actions CI：构建、测试并上传未签名安装包 artifact |
 | `.github/workflows/signpath-release.yml` | GitHub Actions：提交 SignPath 签名、验证签名、重新打包并在 tag 时创建 Release |
-| `.signpath/artifact-configurations/windows-authenticode.xml` | SignPath 对 EXE 与两个 PowerShell 脚本的 Authenticode 签名配置 |
+| `.signpath/artifact-configurations/windows-authenticode.xml` | SignPath 对 EXE 与三个 PowerShell 脚本的 Authenticode 签名配置 |
 | `docs/SIGNPATH.md` | SignPath Foundation 申请、Secret/变量配置与签名发布步骤 |
 
 ### 添加新协议

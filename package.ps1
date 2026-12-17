@@ -4,7 +4,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '2.4.0'
+$version = '2.5.0'
 $release = Join-Path $root 'release'
 $stageRoot = Join-Path $root 'build\_package'
 
@@ -19,15 +19,16 @@ foreach ($dir in @($release, $stageRoot)) {
 New-Item -ItemType Directory -Force -Path $release, $stageRoot | Out-Null
 
 $installStage = Join-Path $stageRoot 'install\无线设备电量'
-New-Item -ItemType Directory -Force -Path (Join-Path $installStage 'screenshots') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $installStage 'screenshots'), (Join-Path $installStage 'assets') | Out-Null
 $dist = Join-Path $root 'dist'
 foreach ($name in @('WirelessBatteryTray.exe', 'WirelessBatteryTray.exe.config', 'Install.ps1', 'Uninstall.ps1',
-        '安装.cmd', '卸载.cmd', 'README.md', 'LICENSE', 'LICENSES.md')) {
+        'SetupWizard.ps1', '安装.cmd', '卸载.cmd', 'README.md', 'LICENSE', 'LICENSES.md')) {
     $source = Join-Path $dist $name
     if (-not (Test-Path -LiteralPath $source)) { throw "dist 缺少文件：$name" }
     Copy-Item -LiteralPath $source -Destination (Join-Path $installStage $name) -Force
 }
-foreach ($shot in @('preview-live.png', 'tray-actual.png')) {
+Copy-Item -LiteralPath (Join-Path $root 'assets\app.png') -Destination (Join-Path $installStage 'assets\app.png') -Force
+foreach ($shot in @('preview-live.png', 'tray-actual.png', 'setup-wizard.png')) {
     Copy-Item -LiteralPath (Join-Path $root ('screenshots\' + $shot)) `
         -Destination (Join-Path $installStage ('screenshots\' + $shot)) -Force
 }
@@ -37,7 +38,7 @@ Compress-Archive -Path (Join-Path $stageRoot 'install\*') -DestinationPath $inst
 $sourceStage = Join-Path $stageRoot ('source\WirelessBatteryTray-' + $version)
 New-Item -ItemType Directory -Force -Path $sourceStage, (Join-Path $sourceStage 'src'), (Join-Path $sourceStage 'tests'),
     (Join-Path $sourceStage 'tools'), (Join-Path $sourceStage 'assets'), (Join-Path $sourceStage 'screenshots') | Out-Null
-foreach ($name in @('README.md', 'LICENSE', 'LICENSES.md', 'build.ps1', 'package.ps1', 'Install.ps1', 'Uninstall.ps1', '安装.cmd', '卸载.cmd')) {
+foreach ($name in @('README.md', 'LICENSE', 'LICENSES.md', 'build.ps1', 'package.ps1', 'Install.ps1', 'Uninstall.ps1', 'SetupWizard.ps1', '安装.cmd', '卸载.cmd')) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $sourceStage $name) -Force
 }
 foreach ($name in @('*.cs', 'app.manifest', 'app.config')) {
@@ -50,7 +51,7 @@ Copy-Item -LiteralPath (Join-Path $root 'tools\make_icon.py') -Destination (Join
 foreach ($name in @('app.ico', 'app.png')) {
     Copy-Item -LiteralPath (Join-Path $root ('assets\' + $name)) -Destination (Join-Path $sourceStage 'assets') -Force
 }
-foreach ($shot in @('preview-live.png', 'preview-many.png', 'tray-icons-preview.png', 'tray-actual.png')) {
+foreach ($shot in @('preview-live.png', 'preview-many.png', 'tray-icons-preview.png', 'tray-actual.png', 'setup-wizard.png')) {
     $candidate = Join-Path $root ('screenshots\' + $shot)
     if (Test-Path -LiteralPath $candidate) {
         Copy-Item -LiteralPath $candidate -Destination (Join-Path $sourceStage 'screenshots') -Force

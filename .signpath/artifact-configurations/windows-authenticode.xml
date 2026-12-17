@@ -6,6 +6,9 @@
     <powershell-file path="Install.ps1">
       <authenticode-sign/>
     </powershell-file>
+    <powershell-file path="SetupWizard.ps1">
+      <authenticode-sign/>
+    </powershell-file>
     <powershell-file path="Uninstall.ps1">
       <authenticode-sign/>
     </powershell-file>

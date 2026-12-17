@@ -28,6 +28,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path signing-input | Out-Null
           Copy-Item -LiteralPath dist\WirelessBatteryTray.exe -Destination signing-input\WirelessBatteryTray.exe
           Copy-Item -LiteralPath dist\Install.ps1 -Destination signing-input\Install.ps1
+          Copy-Item -LiteralPath dist\SetupWizard.ps1 -Destination signing-input\SetupWizard.ps1
           Copy-Item -LiteralPath dist\Uninstall.ps1 -Destination signing-input\Uninstall.ps1
 
       - name: Check SignPath configuration
@@ -59,6 +60,7 @@ jobs:
           path: |
             signing-input/WirelessBatteryTray.exe
             signing-input/Install.ps1
+            signing-input/SetupWizard.ps1
             signing-input/Uninstall.ps1
           if-no-files-found: error
           retention-days: 3
@@ -80,7 +82,7 @@ jobs:
       - name: Verify signed files and stage them
         shell: pwsh
         run: |
-          foreach ($name in @('WirelessBatteryTray.exe', 'Install.ps1', 'Uninstall.ps1')) {
+          foreach ($name in @('WirelessBatteryTray.exe', 'Install.ps1', 'SetupWizard.ps1', 'Uninstall.ps1')) {
             $found = Get-ChildItem -LiteralPath signed -Recurse -File -Filter $name | Select-Object -First 1
             if (-not $found) { throw "SignPath output is missing $name" }
             $sig = Get-AuthenticodeSignature -LiteralPath $found.FullName
@@ -101,7 +103,7 @@ jobs:
           $check = Join-Path $env:RUNNER_TEMP 'signed-install-check'
           if (Test-Path -LiteralPath $check) { Remove-Item -LiteralPath $check -Recurse -Force }
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $check -Force
-          foreach ($name in @('WirelessBatteryTray.exe', 'Install.ps1', 'Uninstall.ps1')) {
+          foreach ($name in @('WirelessBatteryTray.exe', 'Install.ps1', 'SetupWizard.ps1', 'Uninstall.ps1')) {
             $found = Get-ChildItem -LiteralPath $check -Recurse -File -Filter $name | Select-Object -First 1
             if (-not $found) { throw "The installer ZIP is missing $name" }
             $sig = Get-AuthenticodeSignature -LiteralPath $found.FullName

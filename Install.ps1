@@ -1,14 +1,27 @@
 ﻿[CmdletBinding()]
 param(
+    [string]$InstallDir = '',
     [switch]$NoStart,
     [switch]$NoAutoStart,
     [switch]$Quiet
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Get-Sha256Hex([string]$path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = [System.IO.File]::OpenRead($path)
+    try {
+        return ([System.BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $stream.Dispose()
+        $sha.Dispose()
+    }
+}
+
 $appName = '无线设备电量'
 $exeName = 'WirelessBatteryTray.exe'
-$version = '2.4.0'
+$version = '2.5.0'
 $sourceDir = $PSScriptRoot
 $sourceExe = Join-Path $sourceDir $exeName
 $sourceConfig = $sourceExe + '.config'
@@ -20,7 +33,29 @@ if (-not (Test-Path -LiteralPath $sourceConfig)) {
     throw "找不到 $exeName.config。请先把压缩包完整解压，再运行 安装.cmd。"
 }
 
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\WirelessBatteryTray'
+if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\WirelessBatteryTray'
+}
+$InstallDir = $InstallDir.Trim().Trim('"')
+if ([string]::IsNullOrWhiteSpace($InstallDir) -or -not [IO.Path]::IsPathRooted($InstallDir)) {
+    throw '请填写完整的安装路径（例如 D:\Apps\WirelessBatteryTray）。'
+}
+try {
+    $installDir = [IO.Path]::GetFullPath($InstallDir)
+} catch {
+    throw ('安装路径无效：' + $InstallDir)
+}
+$installDir = $installDir.TrimEnd('\')
+$pathRoot = [IO.Path]::GetPathRoot($installDir)
+if ([string]::IsNullOrWhiteSpace($installDir) -or $installDir -eq $pathRoot.TrimEnd('\')) {
+    throw '不能直接安装到磁盘根目录，请选择磁盘下的一个子文件夹。'
+}
+if ($installDir -eq ([IO.Path]::GetFullPath($sourceDir).TrimEnd('\'))) {
+    throw '不能把安装包所在的文件夹作为安装目录，请选择其他文件夹。'
+}
+if ($installDir.StartsWith(([IO.Path]::GetFullPath($sourceDir).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+    throw '不能把程序安装到安装包内部的文件夹，请选择其他文件夹。'
+}
 $installParent = Split-Path -Parent $installDir
 $destExe = Join-Path $installDir $exeName
 $startMenuDir = [Environment]::GetFolderPath('Programs')
@@ -29,10 +64,26 @@ $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WirelessBatteryTray'
 $valueName = 'WirelessBatteryTray'
 
+# Remember where a previous installation lived, so a custom-path install can remove the old
+# copy (if it is ours) rather than leaving two installations behind.
+$previousInstallDir = $null
+try {
+    $existingRegistration = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop
+    if ($existingRegistration.InstallLocation) {
+        $previousInstallDir = [IO.Path]::GetFullPath($existingRegistration.InstallLocation.Trim()).TrimEnd('\')
+    }
+} catch { }
+
 # Detect the current installation so an upgrade is an in-place replacement, not a second copy.
 $oldVersion = $null
 if (Test-Path -LiteralPath $destExe) {
     try { $oldVersion = (Get-Item -LiteralPath $destExe).VersionInfo.FileVersion.Trim() } catch { }
+}
+if (-not $oldVersion -and $previousInstallDir -and $previousInstallDir -ne $installDir) {
+    $previousExe = Join-Path $previousInstallDir $exeName
+    if (Test-Path -LiteralPath $previousExe) {
+        try { $oldVersion = (Get-Item -LiteralPath $previousExe).VersionInfo.FileVersion.Trim() } catch { }
+    }
 }
 if (-not $oldVersion) {
     try { $oldVersion = (Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction Stop).DisplayVersion } catch { }
@@ -48,6 +99,22 @@ if (-not $Quiet) {
         }
     } else {
         Write-Host "正在安装 $appName $version ..."
+    }
+}
+
+# Never replace an unrelated non-empty folder. An existing folder is accepted only when it is
+# empty or looks like one of our installations (contains our exe or uninstaller).
+if (Test-Path -LiteralPath $installDir -PathType Leaf) {
+    throw '所选的安装路径是一个文件，请选择一个文件夹。'
+}
+if (Test-Path -LiteralPath $installDir -PathType Container) {
+    $existingItems = @(Get-ChildItem -LiteralPath $installDir -Force -ErrorAction Stop)
+    if ($existingItems.Count -gt 0) {
+        $looksLikeOurs = (Test-Path -LiteralPath (Join-Path $installDir $exeName)) -or
+            (Test-Path -LiteralPath (Join-Path $installDir 'Uninstall.ps1'))
+        if (-not $looksLikeOurs) {
+            throw '目标文件夹不是空的，也不是旧版本的安装目录。请选择空文件夹或新建一个子文件夹（不会删除其中的其他文件）。'
+        }
     }
 }
 
@@ -71,17 +138,23 @@ try {
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
     Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $stageDir $exeName) -Force
     Copy-Item -LiteralPath $sourceConfig -Destination (Join-Path $stageDir ($exeName + '.config')) -Force
-    foreach ($name in @('Uninstall.ps1', 'README.md', 'LICENSE', 'LICENSES.md')) {
+    foreach ($name in @('Install.ps1', 'SetupWizard.ps1', 'Uninstall.ps1', 'README.md', 'LICENSE', 'LICENSES.md')) {
         $candidate = Join-Path $sourceDir $name
         if (Test-Path -LiteralPath $candidate) {
             Copy-Item -LiteralPath $candidate -Destination (Join-Path $stageDir $name) -Force
         }
     }
+    $sourceAsset = Join-Path $sourceDir 'assets\app.png'
+    if (Test-Path -LiteralPath $sourceAsset) {
+        $stagedAssets = Join-Path $stageDir 'assets'
+        New-Item -ItemType Directory -Force -Path $stagedAssets | Out-Null
+        Copy-Item -LiteralPath $sourceAsset -Destination (Join-Path $stagedAssets 'app.png') -Force
+    }
     $sourceShots = Join-Path $sourceDir 'screenshots'
     if (Test-Path -LiteralPath $sourceShots) {
         $stagedShots = Join-Path $stageDir 'screenshots'
         New-Item -ItemType Directory -Force -Path $stagedShots | Out-Null
-        foreach ($shot in @('preview-live.png', 'tray-actual.png')) {
+        foreach ($shot in @('preview-live.png', 'tray-actual.png', 'setup-wizard.png')) {
             $candidate = Join-Path $sourceShots $shot
             if (Test-Path -LiteralPath $candidate) {
                 Copy-Item -LiteralPath $candidate -Destination (Join-Path $stagedShots $shot) -Force
@@ -94,9 +167,16 @@ try {
     if (Test-Path -LiteralPath $oldLocalData) {
         Copy-Item -LiteralPath $oldLocalData -Destination (Join-Path $stageDir 'data') -Recurse -Force
     }
+    if ($previousInstallDir -and $previousInstallDir -ne $installDir -and
+        -not (Test-Path -LiteralPath (Join-Path $stageDir 'data'))) {
+        $previousData = Join-Path $previousInstallDir 'data'
+        if (Test-Path -LiteralPath $previousData) {
+            Copy-Item -LiteralPath $previousData -Destination (Join-Path $stageDir 'data') -Recurse -Force
+        }
+    }
 
-    $sourceHash = (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash
-    $stagedHash = (Get-FileHash -LiteralPath (Join-Path $stageDir $exeName) -Algorithm SHA256).Hash
+    $sourceHash = Get-Sha256Hex $sourceExe
+    $stagedHash = Get-Sha256Hex (Join-Path $stageDir $exeName)
     if ($sourceHash -ne $stagedHash) {
         throw '复制新版本校验失败，安装已中止，旧版本未被替换。'
     }
@@ -155,6 +235,26 @@ if ($backupDir -and (Test-Path -LiteralPath $backupDir)) {
     }
 }
 
+# A previous installation in a different folder is removed only after the new one is safely in
+# place. Never touch an unrelated directory, and never allow a nested install to delete the new one.
+$previousCleanupLeft = $false
+if ($previousInstallDir -and $previousInstallDir -ne $installDir -and
+    (Test-Path -LiteralPath $previousInstallDir -PathType Container)) {
+    $oldPrefix = $previousInstallDir.TrimEnd('\') + '\'
+    $newPrefix = $installDir.TrimEnd('\') + '\'
+    $nested = $installDir.StartsWith($oldPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $previousInstallDir.StartsWith($newPrefix, [StringComparison]::OrdinalIgnoreCase)
+    $looksOld = (Test-Path -LiteralPath (Join-Path $previousInstallDir $exeName)) -or
+        (Test-Path -LiteralPath (Join-Path $previousInstallDir 'Uninstall.ps1'))
+    if (-not $nested -and $looksOld) {
+        try {
+            Remove-Item -LiteralPath $previousInstallDir -Recurse -Force -ErrorAction Stop
+        } catch {
+            $previousCleanupLeft = $true
+        }
+    }
+}
+
 # Recreate the shortcut so it points at the replaced executable.
 try {
     if (-not (Test-Path -LiteralPath $startMenuDir)) {
@@ -209,6 +309,9 @@ if (-not $Quiet) {
     if (-not $NoAutoStart) { Write-Host '开机自动启动：已启用（可在托盘图标右键菜单中关闭）' }
     if ($backupLeft) {
         Write-Host '旧版本备份文件夹暂时未能删除，不影响使用；下次运行安装程序时可手动清理。' -ForegroundColor Yellow
+    }
+    if ($previousCleanupLeft) {
+        Write-Host '旧位置的安装目录暂时未能删除；当前版本已安装到新位置。可稍后手动删除旧目录。' -ForegroundColor Yellow
     }
     Write-Host ''
     Write-Host '重要提示：Windows 11 可能把新图标收进任务栏右下角的 ^ 中。' -ForegroundColor Cyan
