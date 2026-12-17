@@ -41,6 +41,7 @@ namespace WirelessBatteryTray
         public const uint WS_POPUP = 0x80000000;
         public const uint WS_VISIBLE = 0x10000000;
         public const uint WS_EX_TOPMOST = 0x00000008;
+        public const uint WS_EX_LAYERED = 0x00080000;
         public const uint CS_HREDRAW = 0x0002;
         public const uint CS_VREDRAW = 0x0001;
         public const uint CS_DROPSHADOW = 0x00020000;
@@ -78,11 +79,25 @@ namespace WirelessBatteryTray
         public const int VK_F5 = 0x74;
 
         public const uint DWM_WINDOW_CORNER_PREFERENCE = 33;
-        public const uint DWM_BORDER_COLOR = 34;
-        public const int DWMWCP_ROUND = 2;
+        public const int DWMWCP_DONOTROUND = 1;
+        public const uint ULW_ALPHA = 2;
+        public const byte AC_SRC_OVER = 0;
+        public const byte AC_SRC_ALPHA = 1;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT { public int X; public int Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SIZE { public int cx; public int cy; }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
@@ -205,9 +220,20 @@ namespace WirelessBatteryTray
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
         [DllImport("user32.dll")]
-        public static extern bool InvalidateRect(IntPtr hWnd, IntPtr rect, bool erase);
+        public static extern IntPtr GetDC(IntPtr hWnd);
         [DllImport("user32.dll")]
-        public static extern bool UpdateWindow(IntPtr hWnd);
+        public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool UpdateLayeredWindow(IntPtr hWnd, IntPtr hdcDst, ref POINT pptDst,
+            ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")]
+        public static extern bool DeleteDC(IntPtr hdc);
         [DllImport("user32.dll")]
         public static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT paint);
         [DllImport("user32.dll")]
@@ -271,10 +297,11 @@ namespace WirelessBatteryTray
 
         [DllImport("dwmapi.dll")]
         public static extern int DwmSetWindowAttribute(IntPtr hWnd, uint attribute, ref int value, int size);
-        [DllImport("gdi32.dll")]
-        public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-        [DllImport("user32.dll")]
-        public static extern int SetWindowRgn(IntPtr hWnd, IntPtr region, bool redraw);
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")]
+        public static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr minimumWorkingSetSize,
+            IntPtr maximumWorkingSetSize);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr GetModuleHandleW(string moduleName);
 

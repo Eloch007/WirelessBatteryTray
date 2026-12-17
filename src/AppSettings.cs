@@ -10,13 +10,11 @@ namespace WirelessBatteryTray
     {
         private static string _resolvedDataDirectory;
 
-        public bool ShowTrayNumber { get; set; }
         public int RefreshSeconds { get; set; }
         public bool ShownTrayTip { get; set; }
 
         public AppSettings()
         {
-            ShowTrayNumber = true;
             RefreshSeconds = 60;
             ShownTrayTip = false;
         }
@@ -95,7 +93,6 @@ namespace WirelessBatteryTray
                     if (obj != null)
                     {
                         AppSettings loaded = new AppSettings();
-                        loaded.ShowTrayNumber = Json.Bool(obj, "ShowTrayNumber", true);
                         loaded.RefreshSeconds = Json.Int(obj, "RefreshSeconds", 60);
                         loaded.ShownTrayTip = Json.Bool(obj, "ShownTrayTip", false);
                         if (loaded.RefreshSeconds < 30) loaded.RefreshSeconds = 30;
@@ -116,8 +113,7 @@ namespace WirelessBatteryTray
             try
             {
                 StringBuilder sb = new StringBuilder();
-                sb.Append("{\"ShowTrayNumber\":").Append(ShowTrayNumber ? "true" : "false");
-                sb.Append(",\"RefreshSeconds\":").Append(RefreshSeconds);
+                sb.Append("{\"RefreshSeconds\":").Append(RefreshSeconds);
                 sb.Append(",\"ShownTrayTip\":").Append(ShownTrayTip ? "true" : "false").Append('}');
                 WriteAtomic(SettingsPath, sb.ToString());
             }

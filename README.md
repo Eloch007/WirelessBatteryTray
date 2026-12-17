@@ -1,14 +1,18 @@
-# 无线设备电量（WirelessBatteryTray）v2.5.0
+# 无线设备电量（WirelessBatteryTray）v2.6.0
 
-一个轻量、离线的 Windows 任务栏通知区域小工具：**自动识别 2.4G USB 接收器连接的无线鼠标、键盘、耳机等设备，并在任务栏上显示电量**。左键单击托盘图标打开电量面板；图标本身直接显示当前最低电量。
+一个轻量、离线的 Windows 任务栏通知区域小工具：**自动识别 2.4G USB 接收器连接的无线鼠标、键盘、耳机等设备，并为每台设备在任务栏显示一个环形电量图标：外圈是电量进度，内部是设备图标**。左键单击图标打开电量面板。
 
-![电量面板：本机实测 GameSir 52% / Razer 95%](screenshots/preview-live.png)
+![磨砂玻璃电量面板：Razer Viper V2 Pro 91% / VXE V87 100%](screenshots/preview-live.png)
 
-> 截图为 v2.5.0 同一界面在本机实测的读数：新接入的 GameSir 无线手柄 52%，Razer Viper V2 Pro 95%。
+> v2.6.0 面板实测：外圆角更大更圆润（约 48px @175%），圆角逐像素抗锯齿；半透明背景透出后方画面的颜色并做了模糊处理；Razer Viper V2 Pro 91%，VXE V87 100%。
 
-![任务栏托盘图标实测：绿色 52%](screenshots/tray-actual.png)
+![任务栏实测：两个环形设备电量图标，分别对应键盘 100% 和鼠标 92%](screenshots/tray-actual.png)
 
-> 安装到用户目录后，托盘图标在任务栏上实际显示的效果（绿色 52% 即在线最低电量）。
+> 任务栏实测：VXE V87 键盘 100%（绿色满环 + 键盘图标）与 Razer Viper V2 Pro 鼠标 92%（绿环 + 鼠标图标）各显示一个图标，环的进度表示电量，内部是设备类型轮廓。
+
+![环形任务栏图标局部放大：键盘 100% / 鼠标 92%](screenshots/tray-device-icons.png)
+
+> 局部放大：外圈进度表示电量，内部是设备轮廓；充电中为蓝色环，休眠/离线缓存为灰色环。图标内不写数字，精确百分比在悬停提示和面板中显示。
 
 ## Download
 
@@ -43,6 +47,7 @@ This project uses the SignPath Foundation for code signing. Releases published b
      | **v2.1.0，面板打开 + 两台在线设备** | **约 5.7 MB** | **约 36.7 MB** | **约 19.5 MB** |
 
      即任务管理器口径的专用工作集下降约 **56%–63%**。实际数值随机型、系统字体、设备数量和系统版本变化。
+   - v2.6.0 本轮进一步优化（本机实测，2560×1600 @175%，Razer Viper V2 Pro + VXE V87）：后台扫描完成、入场动画结束和面板隐藏时都会释放临时缓冲、压缩大对象堆并修剪工作集。以任务管理器“内存”口径，空闲及入场动画结束后的专用工作集可降到 **0.6–0.7 MB**（上一轮约 4.9 MB）；面板打开期间随扫描/重绘时机约 5.8–17.5 MB；隐藏后约 1–3 MB（最初基线 13.4 MB）。工作集数值随系统调度和测量时刻有波动。渲染表面、圆角蒙版与 HBITMAP 在重绘间复用；移除了废弃的 `ShowTrayNumber` 设置、未用字段及 Win32 声明。
 3. **更广的 Windows 兼容性**
    - 仍是 AnyCPU 单 exe；Windows 10 1607 及以上、Windows 11 可运行（x64 实测；32 位 x86 与 Windows 11 ARM64 在具备 .NET Framework 4.x 时同样使用此 exe）。
    - 只依赖 Windows 自带的 .NET Framework 4.6.2+（推荐 4.8）和系统 DLL；安装时不联网、不需要管理员权限。
@@ -66,6 +71,35 @@ This project uses the SignPath Foundation for code signing. Releases published b
    - 默认安装到 `%LOCALAPPDATA%\Programs\WirelessBatteryTray`；也可以安装到例如 `D:\Apps\WirelessBatteryTray`。
    - 只会替换空文件夹或旧版本安装目录，不会用安装包覆盖无关的非空文件夹；选择没有写入权限的路径（如未提权时的 `Program Files`）会提示失败，请换一个用户可写目录。
    - 从旧位置安装到新位置时，旧进程会先关闭，成功后清理旧安装目录并保留设置与缓存，不会留下两份安装。
+
+7. **环形任务栏图标（v2.6.0 新增）**
+   - 每台设备一个图标：透明背景的空心圆环，**外圈进度表示电量**（从 12 点方向顺时针增长），**内部是设备类型图标**（鼠标、键盘、手柄、耳机）。
+   - 图标经过放大：圆环几乎占满 28px 托盘槽位，并以 4× 超采样后缩小，让圆弧和圆头端点更平滑；环内使用专用的加粗简化图形（鼠标保留轮廓和滚轮，键盘减少为两排大按键，耳机和手柄只保留主要轮廓）。
+   - 圆环颜色随状态变化：绿色 ≥50%、橙色 20–49%、红色 <20%、蓝色充电中、灰色离线/缓存；圆环轨道和设备图标在浅色/深色任务栏上自动适配对比色。
+   - 鼠标悬停显示设备名、电量与状态；左键点击图标打开面板；右键菜单对图标生效。
+   - 图标内不显示数字；精确百分比在悬停提示和电量面板里显示。
+   - Windows 11 会在设备图标第一次创建时把它加入“其他系统托盘图标”的显示项；如果系统仍把它收进 `^`，可在 设置 → 个性化 → 任务栏 → 其他系统托盘图标 中手动打开。没有设备时仍保留一个应用图标用于打开面板。
+
+8. **圆润的磨砂玻璃面板（v2.6.0）**
+   - 外圆角由 16 逻辑像素增大到 27.5（175% DPI 下约 48px），并叠加细白色高光边框；轮廓由逐像素 alpha 的分层窗口和抗锯齿蒙版生成（不再使用二值窗口区域），圆角边缘平滑过渡。
+   - 窗口类不再使用旧式 `CS_DROPSHADOW`；逐像素 alpha 的分层窗口与它不兼容，会在圆角面板下方留下一圈矩形阴影边线，现已移除。
+   - 面板每次显示前捕获其下方的屏幕画面，做 3 遍可分离盒式模糊后作为背景，再叠加半透明白色窗底；设备卡片也使用半透明白色。
+   - 文字、图标、百分比和刷新按钮保持清晰；离屏表面、圆角蒙版与模糊背景在多次重绘间复用，面板隐藏时释放并执行大对象堆压缩/工作集修剪。无法捕获背景时自动回退到原来的纯色背景；深色主题使用深色半透明底。
+
+9. **错误报告（v2.6.0）**
+   - **安装失败**：安装器在顶层捕获错误，自动生成 `%LOCALAPPDATA%\WirelessBatteryTray\logs\WBT-error-install-<时间>-<编号>.log`（若该目录不可写则回退到 `%TEMP%\WirelessBatteryTray\logs`）。报告包含时间、版本、系统/PowerShell 版本、命令行、请求的安装路径、错误记录/堆栈，以及最近 80 行 `app.log`。
+   - 图形安装向导会显示报告路径；直接脚本调用时错误输出包含 `ERROR_REPORT=<路径>`，退出码为 1。缺少安装脚本或主程序等早期失败同样会生成报告；若子安装器未能生成报告，向导自己写入 `setup-wizard` 报告。
+   - **运行时**：右键任务栏图标 →「生成错误报告…」→ 在 `%LOCALAPPDATA%\WirelessBatteryTray\reports\` 写入 `WBT-report-manual-*.txt`（含设备摘要、状态、最后 120 行日志）并打开所在文件夹。启动异常自动写 `startup` 报告；界面消息异常限频写入 `ui-message` 报告。
+
+10. **更自然的面板入场（v2.6.0）**
+   - 点击任务栏图标后面板以约 **260 ms 的 smoothstep 缓入缓出动画** 出现：透明度从 0 过渡到 255，同时从下方约 7 逻辑像素处滑入到最终位置。计时从窗口真正显示后开始，不会因为截图/预渲染耗时导致第一帧跳跃。
+   - 面板停靠在工作区右下角，与任务栏边缘留出 12 逻辑像素；每帧以记录的最终位置为锚点计算位移，`UpdateLayeredWindow` 的坐标不会逐帧累计，因此动画结束后不会压住任务栏。
+   - 约 60 fps（15 ms 定时器）；每帧复用一张缓存的 HBITMAP，只把新的透明度和位置提交给系统，不重复绘制文字和卡片。单实例启动器重复发送的显示消息不会重启动画。动画结束后会释放截图临时缓冲并修剪工作集。
+
+11. **修复勾选“开机自动启动”时安装失败（v2.6.0）**
+   - 不再用 PowerShell 的 `New-Item -Path HKCU:\...\Run -Force`：在部分机器上即使 Run 项存在也会抛 `IOException`，导致勾选自动启动后安装失败。
+   - 改为用 .NET 注册表 API 直接写当前用户的 Run 值；若不可写，自动回退为当前用户“启动”文件夹中的 `WirelessBatteryTray.lnk` 快捷方式；两者都不可写时只提示“开机自动启动未设置”，不再让安装失败。
+   - 托盘菜单的 `StartupManager` 同时识别并管理这两种自动启动方式，卸载脚本也会清理启动文件夹快捷方式。
 
 ## 支持设备与真实边界
 
@@ -109,14 +143,20 @@ This project uses the SignPath Foundation for code signing. Releases published b
 - 智能刷新：两台设备同时响应时一次扫描约 0.15 秒；Evision 接收器默认 10 分钟内不重复询问（无响应/充电时 2 分钟后重试，手动刷新有 15 秒冷却），避免把键盘唤醒或耗电。
 - **131 项单元测试全部通过**（Razer、Evision、GameSir、CompX、AULA、Logitech 协议辅助逻辑、未覆盖设备报告、JSON、缓存与设置）。
 - 界面在 175% 缩放下经 CUA 截图验证；刷新、关闭、再次唤起正常。
-- 最终安装版运行在用户目录中，托盘图标已实际注册并显示 52%（见上方任务栏截图）；系统托盘设置中该图标为显示状态（`IsPromoted=1`）。
+- 最终安装版运行在用户目录中，多设备托盘图标已实际注册并显示（见上方任务栏截图）；系统托盘设置中这些图标为显示状态（`IsPromoted=1`）。
 - 实际替换安装测试：在旧版本运行中直接运行安装程序，旧进程被关闭，人为放置的旧版遗留文件被清除，`settings.json` 哈希保持不变，缓存保留；只运行一个新版进程，卸载项版本、开始菜单快捷方式和 Run 启动项均指向当前安装目录，未留下 stage/backup 目录。
 - v2.5.0 图形安装界面实测（175% DPI）：在界面中输入 `D:\Apps\WirelessBatteryTray` 并点击「安装」；旧 `%LOCALAPPDATA%` 安装目录被清理，新版安装到新路径，注册表 `InstallLocation`、Run 启动项和快捷方式全部指向新路径，设置和缓存保留。使用自定义路径下的 `Uninstall.ps1 -KeepData` 成功卸载：安装目录、快捷方式、卸载项和启动项被清理，数据保留。
+- v2.6.0 任务栏实测（2560×1600 @175%）：同时接入 Razer Viper V2 Pro（鼠标 92%）与 VXE V87（键盘 100%）时，任务栏显示两个环形电量图标；键盘为绿色满环、鼠标为约 92% 的绿环，圆环中央分别是对应的设备轮廓。图标内不显示数字，悬停提示仍给出完整百分比。v2.6.0 之前新增的 UID 3/4 已设为 `IsPromoted=1`；切回一个设备一个图标后仅使用 UID 1/2，其余托盘图标被移除。
+- v2.6.0 磨砂面板实测（2560×1600 @175%）：面板 693×546，外圆角约 48px，分层窗口逐像素抗锯齿；打开时背景画面模糊透出且文字/卡片清晰；隐藏后重新打开正常，无异常日志。131 项单元测试通过。
+- v2.6.0 错误报告实测：用无关非空临时目录运行 `Install.ps1 -Quiet`，退出码 1，stderr 含 `ERROR_REPORT=`，生成的日志包含系统/PowerShell 版本、安装路径、异常和堆栈，原临时文件未被改动；应用侧报告写入函数通过反射烟雾测试。
+- v2.6.0 入场动画实测：计时日志为 15–16ms/帧，约 17 帧、260ms 结束；重复显示消息不再重置起点。动画结束后和隐藏后工作集均被修剪。
+- v2.6.0 任务栏避让实测（2560×1600 @175%）：面板最终矩形 `1846,949–2539,1495`，工作区底部 1516，保留 21px 间隔；修正后动画位移不累计，窗口不再落到任务栏上。
+- v2.6.0 自动启动修复实测：`Install.ps1 -Quiet`（不传 `-NoAutoStart`）退出码 0，`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\WirelessBatteryTray` 正确指向安装位置；启动文件夹快捷方式回退创建路径也通过反射烟雾测试并清理。
 - 安装/卸载流程验证通过；安装包、源码包均从零解压/构建验证。
 
 ## 安装与使用
 
-1. 完整解压 `无线设备电量-安装包-v2.5.0.zip`。
+1. 完整解压 `无线设备电量-安装包-v2.6.0.zip`。
 2. 双击 **`安装.cmd`**，在弹出的安装界面里确认或修改安装位置，然后点击「安装」。
    - 默认位置：`%LOCALAPPDATA%\Programs\WirelessBatteryTray`（当前用户可写，无需管理员权限）。
    - 点击「浏览...」选择空文件夹或新建子文件夹；也可以直接编辑路径，例如 `D:\Apps\WirelessBatteryTray`。
@@ -125,7 +165,7 @@ This project uses the SignPath Foundation for code signing. Releases published b
    - **已安装旧版本时直接运行新版 `安装.cmd` 即可**：会先关闭旧版、替换旧安装目录或清理旧位置，并保留设置/缓存，然后启动新版本；在“设置 → 应用”的已安装应用中仍是同一个「无线设备电量」条目，不会多出一个版本。
    - 需要先退出旧版时，可在旧版托盘图标右键菜单选择「退出」后重新运行安装程序。
 
-   ![v2.5.0 安装界面：可以自由选择安装路径](screenshots/setup-wizard.png)
+   ![v2.6.0 安装界面：可以自由选择安装路径](screenshots/setup-wizard.png)
 
    > 示例图：在路径框中直接填 `D:\Apps\WirelessBatteryTray`，或点击「浏览...」选择文件夹；两个复选框控制安装后启动与开机自启动。
 
@@ -138,11 +178,11 @@ This project uses the SignPath Foundation for code signing. Releases published b
 
 ### 操作
 
-- **左键托盘图标**：打开/关闭电量面板（`Esc` 关闭，`F5` 立即刷新）。
-- **右键托盘图标**：打开/关闭面板、立即刷新、开机自动启动、在图标中显示电量数字、查看未覆盖设备日志（有报告时可用）、退出。
+- **左键任一设备图标**：打开/关闭电量面板（`Esc` 关闭，`F5` 立即刷新）。
+- **右键任一设备图标**：打开/关闭面板、立即刷新、开机自动启动、查看未覆盖设备日志（有报告时可用）、退出。
 - 面板底部“立即刷新”；设备超过 4 台时在列表区滚轮滚动。
 - 面板中：绿色/橙色/红色分别对应 ≥50% / 20–49% / <20%；灰色表示休眠、缓存或等待；蓝色表示充电中。
-- 托盘数字取在线设备的最低电量；所有设备休眠时用灰色显示缓存的最低值。
+- 每台设备显示一个环形图标：外圈进度表示该设备上次/当前电量，中央是设备类型轮廓；悬停可看到设备名、完整百分比和状态。
 
 ### 未覆盖设备日志（v2.2.0 起）
 
@@ -179,6 +219,7 @@ This project uses the SignPath Foundation for code signing. Releases published b
 - 不支持蓝牙设备；不支持 Windows 7/8.1 等已停止支持的旧系统（Win32 的 `GetDpiForWindow` 等接口自 Windows 10 1607 起可用）。
 - Logitech G 游戏耳机的 `0x1F20` ADC 电压曲线未实现，因此部分耳机不会显示；Logitech 休眠设备若接收器不回应 ping，本次扫描不会列出它（唤醒后下一轮自动出现）。
 - 设备休眠时电量是上次缓存，会在界面中用灰色和“休眠/上次读数”明确区分。
+- 多台设备时任务栏会相应多出多个图标；如果 Windows 将某个图标收进 `^`，请在任务栏设置中启用（首次出现时程序会自动尝试启用）。
 - 当前 Release 仍是未签名构建；仓库已加入 SignPath Foundation 签名工作流和 artifact configuration（见 [docs/SIGNPATH.md](https://github.com/Eloch007/WirelessBatteryTray/blob/main/docs/SIGNPATH.md)）。需要你在 SignPath 完成申请并配置 GitHub Secret/变量后，由 `.github/workflows/signpath-release.yml` 生成签名版本。签名范围内的文件是 `WirelessBatteryTray.exe`、`Install.ps1`、`SetupWizard.ps1`、`Uninstall.ps1`；`安装.cmd` / `卸载.cmd` 目前不在签名清单中。在签名生效前，Smart App Control 仍可能阻止运行。
 
 ## 从源码构建
@@ -204,8 +245,9 @@ Windows PowerShell 5.1：`powershell -ExecutionPolicy Bypass -File .\build.ps1`�
 | `src/AulaDriver.cs` | AULA / MCHOSE / Redragon / Cyberlynx BY 接收器 `13 4A` 协议 |
 | `src/UnsupportedDeviceTracker.cs` | 未覆盖 HID 候选筛选，生成 `uncovered-devices.txt/json` |
 | `src/LogitechDriver.cs` | Logitech HID++ 短/长报文、功能发现、电量功能读取 |
-| `src/Drawing.cs`、`src/TrayIconFactory.cs` | 矢量设备图标、动态托盘图标、主题 |
+| `src/Drawing.cs`、`src/TrayIconFactory.cs` | 矢量设备图标、环形电量托盘图标与主题适配 |
 | `src/Json.cs`、`src/AppSettings.cs` | 无第三方依赖的 JSON、设置与缓存读写 |
+| `src/ErrorReport.cs`、`ErrorReport.ps1` | 运行时与安装失败时的错误报告写入 |
 | `src/Program.cs`、`src/StartupManager.cs`、`src/Models.cs` 等 | 入口、单实例、启动项、模型 |
 | `tests/DriverTests.cs` | 131 项单元测试 |
 | `tools/make_icon.py` | 生成 `assets/app.ico`（Pillow，仅开发时） |

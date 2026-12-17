@@ -215,11 +215,11 @@ namespace WirelessBatteryTray.Tests
         private static void TestSettingsAndCache()
         {
             AppSettings settings = new AppSettings();
-            settings.ShowTrayNumber = false;
             settings.RefreshSeconds = 120;
+            settings.ShownTrayTip = true;
             settings.Save();
             AppSettings loaded = AppSettings.Load();
-            Check(!loaded.ShowTrayNumber, "ShowTrayNumber round-trips");
+            Check(loaded.ShownTrayTip, "ShownTrayTip round-trips");
             Equal(120, loaded.RefreshSeconds, "RefreshSeconds round-trips");
 
             List<BatteryDevice> devices = new List<BatteryDevice>();

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [switch]$Quiet,
     [switch]$KeepData
@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Continue'
 $appName = '无线设备电量'
 $dataDir = Join-Path $env:LOCALAPPDATA 'WirelessBatteryTray'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) ($appName + '.lnk')
+$startupFolder = [Environment]::GetFolderPath('Startup')
+$startupLink = if ($startupFolder) { Join-Path $startupFolder 'WirelessBatteryTray.lnk' } else { $null }
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WirelessBatteryTray'
 $installDir = $null
@@ -62,6 +64,12 @@ try {
 try {
     if (Test-Path -LiteralPath $shortcut) {
         Remove-Item -LiteralPath $shortcut -Force -ErrorAction Stop
+    }
+} catch { $hardError = $true }
+
+try {
+    if ($startupLink -and (Test-Path -LiteralPath $startupLink)) {
+        Remove-Item -LiteralPath $startupLink -Force -ErrorAction Stop
     }
 } catch { $hardError = $true }
 

@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 
 # Graphic installer for WirelessBatteryTray. It collects an install folder (and two checkboxes)
 # and then delegates the actual file work to Install.ps1 -InstallDir.
@@ -8,19 +8,36 @@ $appName = '无线设备电量'
 $sourceDir = $PSScriptRoot
 $installScript = Join-Path $sourceDir 'Install.ps1'
 $exeName = 'WirelessBatteryTray.exe'
-$version = '2.5.0'
+$version = '2.6.0'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WirelessBatteryTray'
 $defaultPath = Join-Path $env:LOCALAPPDATA 'Programs\WirelessBatteryTray'
+$reportHelper = Join-Path $sourceDir 'ErrorReport.ps1'
+if (Test-Path -LiteralPath $reportHelper) {
+    try { . $reportHelper } catch { }
+}
+$script:lastChildReport = $null
 
 if (-not (Test-Path -LiteralPath $installScript)) {
+    $missingMessage = '找不到 Install.ps1。请先把压缩包完整解压，再运行 安装.cmd。'
+    $missingReport = $null
+    if (Get-Command Write-WirelessErrorReport -ErrorAction SilentlyContinue) {
+        try { $missingReport = Write-WirelessErrorReport -Context 'setup-wizard' -Message $missingMessage -Details @{ 'source directory' = $sourceDir } } catch { }
+    }
+    if ($missingReport) { $missingMessage += "`r`n`r`n错误报告：" + $missingReport }
     Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show("找不到 Install.ps1。请先把压缩包完整解压，再运行 安装.cmd。",
+    [System.Windows.Forms.MessageBox]::Show($missingMessage,
         $appName, 'OK', 'Error') | Out-Null
     exit 1
 }
 if (-not (Test-Path -LiteralPath (Join-Path $sourceDir $exeName))) {
+    $missingMessage = "找不到 $exeName。请先把压缩包完整解压，再运行 安装.cmd。"
+    $missingReport = $null
+    if (Get-Command Write-WirelessErrorReport -ErrorAction SilentlyContinue) {
+        try { $missingReport = Write-WirelessErrorReport -Context 'setup-wizard' -Message $missingMessage -Details @{ 'source directory' = $sourceDir } } catch { }
+    }
+    if ($missingReport) { $missingMessage += "`r`n`r`n错误报告：" + $missingReport }
     Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show("找不到 $exeName。请先把压缩包完整解压，再运行 安装.cmd。",
+    [System.Windows.Forms.MessageBox]::Show($missingMessage,
         $appName, 'OK', 'Error') | Out-Null
     exit 1
 }
@@ -333,6 +350,7 @@ $installButton.Add_Click({
     $statusLabel.Text = '正在安装，请稍候…'
     $form.Refresh()
     [System.Windows.Forms.Application]::DoEvents()
+    $script:lastChildReport = $null
     try {
         $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $installScript + '"'),
@@ -353,6 +371,13 @@ $installButton.Add_Click({
         $child.WaitForExit()
         if ($child.ExitCode -ne 0) {
             $detail = ($stderr + "`r`n" + $stdout).Trim()
+            $reportMatch = [regex]::Match($detail, '(?m)^ERROR_REPORT=(.+?)\r?$')
+            if ($reportMatch.Success) {
+                $script:lastChildReport = $reportMatch.Groups[1].Value.Trim()
+                $detail = [regex]::Replace($detail, '(?m)^ERROR_REPORT=.*\r?\n?', '').Trim()
+                $detail = [regex]::Replace($detail, '(?ms)\r?\n+错误报告已保存：\r?\n[^\r\n]+', '').Trim()
+            }
+            $detail = [regex]::Replace($detail, '^\s*安装失败：\s*', '')
             if (-not $detail) { $detail = '安装脚本返回错误，但没有提供详细信息。' }
             if ($detail.Length -gt 1600) { $detail = $detail.Substring(0, 1600) + '…' }
             throw $detail
@@ -369,8 +394,22 @@ $installButton.Add_Click({
         & $setBusy $false
         $statusLabel.ForeColor = [System.Drawing.Color]::FromArgb(182, 66, 49)
         $statusLabel.Text = '安装失败，请检查提示信息并重试。'
-        [System.Windows.Forms.MessageBox]::Show($form, ("安装失败：`r`n`r`n" + $_.Exception.Message),
-            '安装失败', 'OK', 'Error') | Out-Null
+        $reportPath = $script:lastChildReport
+        if (-not $reportPath -and (Get-Command Write-WirelessErrorReport -ErrorAction SilentlyContinue)) {
+            try {
+                $reportPath = Write-WirelessErrorReport -Context 'setup-wizard' -ErrorRecord $_ -Details @{
+                    'installer source' = $sourceDir
+                    'installer script' = $installScript
+                    'install directory' = if ($installPath) { $installPath } else { '' }
+                }
+            } catch { }
+        }
+        $failureMessage = "安装失败：`r`n`r`n" + $_.Exception.Message
+        if ($reportPath) {
+            $failureMessage += "`r`n`r`n错误报告已保存：`r`n" + $reportPath + "`r`n`r`n请把该文件发给开发者以帮助修复。"
+        }
+        [System.Windows.Forms.MessageBox]::Show($form, $failureMessage, '安装失败', 'OK', 'Error') | Out-Null
+        $script:lastChildReport = $null
     }
 })
 

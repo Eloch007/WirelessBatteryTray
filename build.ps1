@@ -85,12 +85,13 @@ function Copy-WithUtf8Bom([string]$Source, [string]$Destination) {
 Copy-WithUtf8Bom -Source (Join-Path $root 'Install.ps1') -Destination (Join-Path $dist 'Install.ps1')
 Copy-WithUtf8Bom -Source (Join-Path $root 'Uninstall.ps1') -Destination (Join-Path $dist 'Uninstall.ps1')
 Copy-WithUtf8Bom -Source (Join-Path $root 'SetupWizard.ps1') -Destination (Join-Path $dist 'SetupWizard.ps1')
+Copy-WithUtf8Bom -Source (Join-Path $root 'ErrorReport.ps1') -Destination (Join-Path $dist 'ErrorReport.ps1')
 foreach ($name in @('安装.cmd', '卸载.cmd', 'README.md', 'LICENSE', 'LICENSES.md')) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $dist $name) -Force
 }
 $distShots = Join-Path $dist 'screenshots'
 New-Item -ItemType Directory -Force -Path $distShots | Out-Null
-foreach ($shot in @('preview-live.png', 'tray-actual.png', 'setup-wizard.png')) {
+foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'setup-wizard.png')) {
     $candidate = Join-Path $root ('screenshots\' + $shot)
     if (Test-Path -LiteralPath $candidate) {
         Copy-Item -LiteralPath $candidate -Destination (Join-Path $distShots $shot) -Force

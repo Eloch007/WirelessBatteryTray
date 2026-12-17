@@ -21,7 +21,6 @@ namespace WirelessBatteryTray
     internal sealed class HidppDevice : IDisposable
     {
         private static readonly byte[] SwIds = { 0x0D, 0x0E, 0x0C, 0x09 };
-        private static int _swTurn;
         private OverlappedHidDevice _short;
         private OverlappedHidDevice _long;
         private int _shortLen = 7;

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$InstallDir = '',
     [switch]$NoStart,
@@ -7,6 +7,37 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Load the shared report writer and catch failures anywhere below (including early validation
+# errors). The report path is printed on stderr for the setup wizard and quiet installs.
+$reportHelper = Join-Path $PSScriptRoot 'ErrorReport.ps1'
+if (Test-Path -LiteralPath $reportHelper) {
+    try { . $reportHelper } catch { }
+}
+trap {
+    $caught = $_
+    $errorReportPath = $null
+    try {
+        if (Get-Command Write-WirelessErrorReport -ErrorAction SilentlyContinue) {
+            $errorReportPath = Write-WirelessErrorReport -Context 'install' -ErrorRecord $caught -Details @{
+                'script version' = $version
+                'source directory' = $sourceDir
+                'requested install directory' = $InstallDir
+                'quiet' = [string]$Quiet
+                'NoStart' = [string]$NoStart
+                'NoAutoStart' = [string]$NoAutoStart
+            }
+        }
+    } catch { }
+    $failureText = '安装失败：' + [Environment]::NewLine + [Environment]::NewLine + [string]$caught.Exception.Message
+    if ($errorReportPath) {
+        $failureText += [Environment]::NewLine + [Environment]::NewLine + '错误报告已保存：' + [Environment]::NewLine + $errorReportPath
+        [Console]::Error.WriteLine('ERROR_REPORT=' + $errorReportPath)
+    }
+    [Console]::Error.WriteLine($failureText)
+    if (-not $Quiet) { Write-Host $failureText -ForegroundColor Red }
+    exit 1
+}
 
 function Get-Sha256Hex([string]$path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -21,7 +52,7 @@ function Get-Sha256Hex([string]$path) {
 
 $appName = '无线设备电量'
 $exeName = 'WirelessBatteryTray.exe'
-$version = '2.5.0'
+$version = '2.6.0'
 $sourceDir = $PSScriptRoot
 $sourceExe = Join-Path $sourceDir $exeName
 $sourceConfig = $sourceExe + '.config'
@@ -138,7 +169,7 @@ try {
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
     Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $stageDir $exeName) -Force
     Copy-Item -LiteralPath $sourceConfig -Destination (Join-Path $stageDir ($exeName + '.config')) -Force
-    foreach ($name in @('Install.ps1', 'SetupWizard.ps1', 'Uninstall.ps1', 'README.md', 'LICENSE', 'LICENSES.md')) {
+    foreach ($name in @('Install.ps1', 'SetupWizard.ps1', 'Uninstall.ps1', 'ErrorReport.ps1', 'README.md', 'LICENSE', 'LICENSES.md')) {
         $candidate = Join-Path $sourceDir $name
         if (Test-Path -LiteralPath $candidate) {
             Copy-Item -LiteralPath $candidate -Destination (Join-Path $stageDir $name) -Force
@@ -154,7 +185,7 @@ try {
     if (Test-Path -LiteralPath $sourceShots) {
         $stagedShots = Join-Path $stageDir 'screenshots'
         New-Item -ItemType Directory -Force -Path $stagedShots | Out-Null
-        foreach ($shot in @('preview-live.png', 'tray-actual.png', 'setup-wizard.png')) {
+        foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'setup-wizard.png')) {
             $candidate = Join-Path $sourceShots $shot
             if (Test-Path -LiteralPath $candidate) {
                 Copy-Item -LiteralPath $candidate -Destination (Join-Path $stagedShots $shot) -Force
@@ -289,9 +320,53 @@ $installedBytes = (Get-ChildItem -LiteralPath $installDir -Recurse -File -ErrorA
 $estimatedKb = if ($installedBytes) { [int][math]::Ceiling($installedBytes / 1KB) } else { 500 }
 New-ItemProperty -LiteralPath $uninstallKey -Name EstimatedSize -Value $estimatedKb -PropertyType DWord -Force | Out-Null
 
+$autoStartDone = $false
+$autoStartViaRun = $false
+$autoStartIssue = ''
 if (-not $NoAutoStart) {
-    New-Item -Path $runKey -Force | Out-Null
-    Set-ItemProperty -LiteralPath $runKey -Name $valueName -Value ('"' + $destExe + '" --startup')
+    $startupFolder = [Environment]::GetFolderPath('Startup')
+    $startupLink = if ($startupFolder) { Join-Path $startupFolder 'WirelessBatteryTray.lnk' } else { $null }
+    # Do not use New-Item -Path HKCU:\...\Run -Force here. On some machines that provider
+    # command throws IOException even though the Run key exists and is writable; this was
+    # reported as an install failure only when the auto-start checkbox was checked.
+    try {
+        $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
+        if ($null -eq $run) {
+            $run = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+        }
+        if ($null -eq $run) { throw '无法打开当前用户的 Run 启动项。' }
+        try { $run.SetValue($valueName, ('"' + $destExe + '" --startup'), [Microsoft.Win32.RegistryValueKind]::String) }
+        finally { $run.Close() }
+        $autoStartDone = $true
+        $autoStartViaRun = $true
+    } catch {
+        $autoStartIssue = $_.Exception.Message
+    }
+    if (-not $autoStartDone -and $startupLink) {
+        try {
+            if (-not (Test-Path -LiteralPath $startupFolder)) {
+                New-Item -ItemType Directory -Path $startupFolder -Force -ErrorAction Stop | Out-Null
+            }
+            $wsh = New-Object -ComObject WScript.Shell
+            $shortcut = $wsh.CreateShortcut($startupLink)
+            $shortcut.TargetPath = $destExe
+            $shortcut.Arguments = '--startup'
+            $shortcut.WorkingDirectory = $installDir
+            $shortcut.IconLocation = $destExe + ',0'
+            $shortcut.Description = '在任务栏通知区域查看无线设备电量'
+            $shortcut.Save()
+            if (Test-Path -LiteralPath $startupLink) { $autoStartDone = $true }
+        } catch {
+            if ($autoStartIssue) { $autoStartIssue += '；' }
+            $autoStartIssue += $_.Exception.Message
+        }
+    }
+    if ($autoStartDone -and $autoStartViaRun -and $startupLink -and (Test-Path -LiteralPath $startupLink)) {
+        try { Remove-Item -LiteralPath $startupLink -Force -ErrorAction Stop } catch { }
+    }
+    if (-not $autoStartDone) {
+        Write-Host ('开机自动启动设置失败（不影响程序使用，可在托盘菜单稍后开启）：' + $autoStartIssue) -ForegroundColor Yellow
+    }
 }
 
 if (-not $NoStart) {
@@ -306,7 +381,14 @@ if (-not $Quiet) {
         Write-Host '安装完成！' -ForegroundColor Green
     }
     Write-Host ('程序位置：' + $installDir)
-    if (-not $NoAutoStart) { Write-Host '开机自动启动：已启用（可在托盘图标右键菜单中关闭）' }
+    if (-not $NoAutoStart) {
+        if ($autoStartDone) {
+            $via = if ($autoStartViaRun) { 'Run 注册表项' } else { '当前用户启动文件夹快捷方式' }
+            Write-Host ('开机自动启动：已启用（' + $via + '，可在托盘图标右键菜单中关闭）')
+        } else {
+            Write-Host '开机自动启动：未启用（设置失败，可在托盘图标右键菜单中重试）' -ForegroundColor Yellow
+        }
+    }
     if ($backupLeft) {
         Write-Host '旧版本备份文件夹暂时未能删除，不影响使用；下次运行安装程序时可手动清理。' -ForegroundColor Yellow
     }

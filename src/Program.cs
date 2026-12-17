@@ -65,10 +65,12 @@ namespace WirelessBatteryTray
             catch (Exception ex)
             {
                 Logger.Error("未处理的启动错误。", ex);
+                string reportPath = ErrorReport.Write("startup", ex, "Unhandled exception in the tray message loop.");
                 try
                 {
                     MessageBoxW(IntPtr.Zero, "无线设备电量启动失败：\n\n" + ex.Message +
-                        "\n\n日志：" + Path.Combine(AppSettings.DataDirectory, "app.log"),
+                        "\n\n日志：" + Path.Combine(AppSettings.DataDirectory, "app.log") +
+                        (reportPath == null ? "" : "\n\n错误报告：" + reportPath),
                         "无线设备电量", 0x10);
                 }
                 catch { }

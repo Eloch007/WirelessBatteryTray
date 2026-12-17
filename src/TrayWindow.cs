@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace WirelessBatteryTray
 {
@@ -17,7 +20,7 @@ namespace WirelessBatteryTray
     internal sealed class TrayWindow : IDisposable
     {
         private const string WindowClassName = "WirelessBatteryTray.Window.v2";
-        private const int TrayIconID = 1;
+        private const int FirstTrayIconId = 1;
         private const uint CallbackMessage = Win32.WM_APP + 1;
         private const uint ScanDoneMessage = Win32.WM_APP + 2;
         private static readonly IntPtr TimerScan = new IntPtr(1);
@@ -34,7 +37,7 @@ namespace WirelessBatteryTray
         private const float FooterButtonHeight = 32f;
         private const float BottomPad = 18f;
         private const int MaxVisibleRows = 4;
-        private const float CornerRadius = 16f;
+        private const float CornerRadius = 27.5f;
 
         private enum HotPart { None, Close, Refresh }
 
@@ -77,25 +80,35 @@ namespace WirelessBatteryTray
         private readonly int _scanIntervalMs;
 
         private IntPtr _hwnd;
-        private Icon _trayIcon;
-        private bool _trayAdded;
+        private readonly Dictionary<int, Icon> _trayIcons = new Dictionary<int, Icon>();
+        private readonly HashSet<int> _pendingTrayPromotions = new HashSet<int>();
         private UiTheme _theme;
         private HotPart _hot;
         private float _scroll;
         private float _spin;
+        private bool _showAnimating;
+        private int _showAnimStart;
+        private const int ShowAnimDurationMs = 260;
         private bool _isVisible;
         private bool _scanning;
         private bool _scanQueued;
         private bool _exiting;
         private bool _lastScanManual;
         private bool _trackingMouse;
-        private bool _usingCustomRegion;
-        private bool _initialized;
+        private Bitmap _backdropBlur;
+        private Bitmap _surface;
+        private Graphics _surfaceGraphics;
+        private Bitmap _roundedMask;
+        private IntPtr _layeredBitmap;
+        private bool _layeredErrorLogged;
         private int _winWidth;
         private int _winHeight;
+        private int _panelLeft;
+        private int _panelTop;
         private int _lastAutoHideTick;
         private int _lastMenuTick;
         private int _lastScanAttemptTick;
+        private int _lastErrorReportTick;
         private long _lastScanCompletedUtcTicks;
         private string _errorText = "";
         private string _lastLoggedSummary = "";
@@ -116,7 +129,7 @@ namespace WirelessBatteryTray
             _taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
             _scanIntervalMs = Math.Max(15, _settings.RefreshSeconds) * 1000;
 
-            _hwnd = Win32.CreateWindowExW(Win32.WS_EX_TOPMOST, WindowClassName, "无线设备电量",
+            _hwnd = Win32.CreateWindowExW(Win32.WS_EX_TOPMOST | Win32.WS_EX_LAYERED, WindowClassName, "无线设备电量",
                 Win32.WS_POPUP, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, _hInstance, IntPtr.Zero);
             if (_hwnd == IntPtr.Zero)
                 throw new InvalidOperationException("无法创建托盘窗口（Win32 错误 " + Marshal.GetLastWin32Error() + "）。");
@@ -124,7 +137,7 @@ namespace WirelessBatteryTray
             _theme = UiTheme.Current;
             UpdateBoundsForContent(false);
             ApplyWindowShape();
-            UpdateTrayVisual(true);
+            UpdateTrayVisual();
             Win32.SetTimer(_hwnd, TimerScan, (uint)_scanIntervalMs, IntPtr.Zero);
             Logger.Info("启动：数据目录=" + AppSettings.DataDirectory + "，设备缓存 " +
                 _devices.Count + " 项，刷新间隔 " + _settings.RefreshSeconds + " 秒。");
@@ -133,10 +146,9 @@ namespace WirelessBatteryTray
                 _settings.ShownTrayTip = true;
                 _settings.Save();
                 ShowBalloonTip("无线设备电量",
-                    "如果任务栏上没有出现电量图标，请点开右下角的 ^，把「无线设备电量」拖到任务栏；" +
-                    "也可以在 设置 → 个性化 → 任务栏 → 其他系统托盘图标 中打开。");
+                    "每台受支持的设备会在任务栏显示独立图标。如果看不到某个设备图标，请点开右下角的 ^，" +
+                    "在 设置 → 个性化 → 任务栏 → 其他系统托盘图标 中启用对应图标。");
             }
-            _initialized = true;
             BeginScan(false);
             foreach (string arg in args)
             {
@@ -151,7 +163,9 @@ namespace WirelessBatteryTray
         {
             Win32.WNDCLASSEX wc = new Win32.WNDCLASSEX();
             wc.cbSize = (uint)Marshal.SizeOf(typeof(Win32.WNDCLASSEX));
-            wc.style = Win32.CS_HREDRAW | Win32.CS_VREDRAW | Win32.CS_DROPSHADOW;
+            // No CS_DROPSHADOW: on a per-pixel-alpha layered window the legacy class shadow
+            // is drawn as an extra rectangular outline outside the rounded glass surface.
+            wc.style = Win32.CS_HREDRAW | Win32.CS_VREDRAW;
             wc.lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProcDelegate);
             wc.hInstance = _hInstance;
             wc.hCursor = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_ARROW));
@@ -204,6 +218,11 @@ namespace WirelessBatteryTray
             _right = MakeFormat(StringAlignment.Far);
         }
 
+        private void EnsureFonts()
+        {
+            if (_titleFont == null) InitFonts();
+        }
+
         private static StringFormat MakeFormat(StringAlignment alignment)
         {
             StringFormat f = new StringFormat(StringFormatFlags.NoWrap);
@@ -243,13 +262,12 @@ namespace WirelessBatteryTray
                 }
                 if (msg == _taskbarCreatedMessage && _taskbarCreatedMessage != 0)
                 {
-                    _trayAdded = false;
-                    UpdateTrayVisual(false);
+                    UpdateTrayVisual();
                     return IntPtr.Zero;
                 }
                 if (msg == CallbackMessage)
                 {
-                    HandleTrayMessage(lParam.ToInt64());
+                    HandleTrayMessage(wParam.ToInt64(), lParam.ToInt64());
                     return IntPtr.Zero;
                 }
                 if (msg == ScanDoneMessage)
@@ -334,6 +352,11 @@ namespace WirelessBatteryTray
             catch (Exception ex)
             {
                 Logger.Error("界面消息处理异常 (0x" + msg.ToString("X4") + ")。", ex);
+                if (unchecked((uint)(Environment.TickCount - _lastErrorReportTick)) > 60000)
+                {
+                    _lastErrorReportTick = Environment.TickCount;
+                    ErrorReport.Write("ui-message", ex, "Message: 0x" + msg.ToString("X4"));
+                }
             }
             return Win32.DefWindowProcW(hwnd, msg, wParam, lParam);
         }
@@ -343,20 +366,9 @@ namespace WirelessBatteryTray
             Win32.PAINTSTRUCT ps = new Win32.PAINTSTRUCT();
             ps.rgbReserved = new byte[32];
             IntPtr hdc = Win32.BeginPaint(hwnd, out ps);
-            if (hdc != IntPtr.Zero)
-            {
-                try
-                {
-                    using (Graphics g = Graphics.FromHdc(hdc))
-                    {
-                        Render(g);
-                    }
-                }
-                finally
-                {
-                    Win32.EndPaint(hwnd, ref ps);
-                }
-            }
+            // The window is layered; RedrawLayered pushes the whole antialiased surface with
+            // UpdateLayeredWindow. WM_PAINT only needs to validate the invalid area.
+            if (hdc != IntPtr.Zero) Win32.EndPaint(hwnd, ref ps);
         }
 
         private void OnTimer(int id)
@@ -372,13 +384,31 @@ namespace WirelessBatteryTray
             }
             else if (id == TimerAnim.ToInt32())
             {
-                if (_isVisible && _scanning)
+                if (_isVisible && (_scanning || _showAnimating))
                 {
-                    _spin = (_spin + 15f) % 360f;
-                    Invalidate();
+                    bool wasAnimating = _showAnimating;
+                    if (_scanning) _spin = (_spin + 15f) % 360f;
+                    if (_showAnimating && ShowAnimationProgress() >= 1f) _showAnimating = false;
+                    if (_showAnimating || !_scanning)
+                    {
+                        // The surface itself has not changed: just re-submit it with the next
+                        // opacity/slide values instead of re-rendering the whole panel at 30fps.
+                        PushLayeredSurface();
+                    }
+                    else
+                    {
+                        Invalidate();
+                    }
+                    if (!_showAnimating && !_scanning) Win32.KillTimer(_hwnd, TimerAnim);
+                    if (wasAnimating && !_showAnimating)
+                    {
+                        UpdateAnimTimer(); // return to the 33 ms spinner cadence (or stop it)
+                        TrimMemory();
+                    }
                 }
                 else
                 {
+                    _showAnimating = false;
                     Win32.KillTimer(_hwnd, TimerAnim);
                 }
             }
@@ -387,18 +417,31 @@ namespace WirelessBatteryTray
         private void UpdateAnimTimer()
         {
             if (_hwnd == IntPtr.Zero) return;
-            if (_isVisible && _scanning) Win32.SetTimer(_hwnd, TimerAnim, 33, IntPtr.Zero);
+            if (_isVisible && (_scanning || _showAnimating))
+                Win32.SetTimer(_hwnd, TimerAnim, _showAnimating ? 15u : 33u, IntPtr.Zero);
             else { Win32.KillTimer(_hwnd, TimerAnim); _spin = 0f; }
+        }
+
+        private float ShowAnimationProgress()
+        {
+            if (!_showAnimating) return 1f;
+            if (_showAnimStart == 0) return 0f;
+            uint elapsed = unchecked((uint)(Environment.TickCount - _showAnimStart));
+            if (elapsed >= ShowAnimDurationMs) return 1f;
+            float t = elapsed / (float)ShowAnimDurationMs;
+            // Smoothstep: gentle start, soft landing. With ~60 fps and 260 ms this reads as
+            // a fade/settle instead of a quick pop.
+            return t * t * (3f - 2f * t);
         }
 
         private void Invalidate()
         {
-            if (_hwnd != IntPtr.Zero) Win32.InvalidateRect(_hwnd, IntPtr.Zero, false);
+            if (_hwnd != IntPtr.Zero && _isVisible) RedrawLayered();
         }
 
         // ------------------------------------------------------------------ tray icon + menu
 
-        private void HandleTrayMessage(long lParam)
+        private void HandleTrayMessage(long trayIconId, long lParam)
         {
             uint mouseMessage = (uint)(lParam & 0xFFFF);
             if (mouseMessage == Win32.WM_LBUTTONUP)
@@ -431,11 +474,10 @@ namespace WirelessBatteryTray
                     _scanning ? "正在刷新…" : "立即刷新");
                 Win32.AppendMenuW(menu, Win32.MF_STRING | (StartupManager.IsEnabled() ? Win32.MF_CHECKED : 0), 3,
                     "开机自动启动");
-                Win32.AppendMenuW(menu, Win32.MF_STRING | (_settings.ShowTrayNumber ? Win32.MF_CHECKED : 0), 4,
-                    "在图标中显示电量数字");
                 bool reportExists = File.Exists(UnsupportedDeviceTracker.TextReportPath);
                 Win32.AppendMenuW(menu, Win32.MF_STRING | (reportExists ? 0 : Win32.MF_GRAYED), 5,
                     reportExists ? "查看未覆盖设备日志" : "未覆盖设备日志（暂无）");
+                Win32.AppendMenuW(menu, Win32.MF_STRING, 7, "生成错误报告…");
                 Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, 0, null);
                 Win32.AppendMenuW(menu, Win32.MF_STRING, 6, "退出");
                 Win32.SetMenuDefaultItem(menu, 1, 0);
@@ -446,9 +488,9 @@ namespace WirelessBatteryTray
                 if (cmd == 1) { if (!wasVisible) ShowPanel(true); }
                 else if (cmd == 2) BeginScan(true);
                 else if (cmd == 3) ToggleAutoStart();
-                else if (cmd == 4) ToggleTrayNumbers();
                 else if (cmd == 5) OpenUnsupportedReport();
                 else if (cmd == 6) ExitApplication();
+                else if (cmd == 7) ExportErrorReport();
             }
             finally
             {
@@ -487,66 +529,173 @@ namespace WirelessBatteryTray
             }
         }
 
-        private void ToggleTrayNumbers()
+        private void ExportErrorReport()
         {
-            _settings.ShowTrayNumber = !_settings.ShowTrayNumber;
-            _settings.Save();
-            UpdateTrayVisual(false);
+            System.Text.StringBuilder details = new System.Text.StringBuilder();
+            details.AppendLine("panel visible: " + _isVisible);
+            details.AppendLine("scanning: " + _scanning);
+            details.AppendLine("devices: " + _devices.Count);
+            foreach (BatteryDevice d in _devices)
+            {
+                details.AppendLine("- " + d.Name + " | " + d.Kind + " | online=" + d.Online +
+                    " | percent=" + (d.Percent.HasValue ? d.Percent.Value.ToString() : "--") +
+                    " | charging=" + d.Charging + " | " + (d.StatusLine ?? ""));
+            }
+            if (!string.IsNullOrEmpty(_lastLoggedSummary)) details.AppendLine("last scan: " + _lastLoggedSummary);
+            string path = ErrorReport.Write("manual", null, details.ToString());
+            if (path == null)
+            {
+                MessageBoxW(_hwnd, "无法生成错误报告。请检查数据目录是否可写：\n" + AppSettings.DataDirectory,
+                    "生成错误报告", 0x30);
+                return;
+            }
+            MessageBoxW(_hwnd, "错误报告已生成：\n\n" + path + "\n\n已将报告所在位置在资源管理器中打开。",
+                "生成错误报告", 0x40);
+            try
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true });
+            }
+            catch (Exception ex) { Logger.Error("无法打开错误报告位置。", ex); }
         }
 
-        private void UpdateTrayVisual(bool allowAdd)
+        private void UpdateTrayVisual()
         {
             if (_hwnd == IntPtr.Zero) return;
-            int? chosen;
-            bool live;
-            bool charging;
-            ChooseTrayBattery(out chosen, out live, out charging);
-            Icon newIcon = TrayIconFactory.Create(chosen, live, charging, _settings.ShowTrayNumber);
-            string tip = BuildTooltip(chosen);
-
-            if (_trayAdded && _trayIcon != null)
+            int desired;
+            if (_devices.Count == 0)
             {
-                Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
-                data.hWnd = _hwnd; data.uID = TrayIconID;
-                data.uFlags = Win32.NIF_ICON | Win32.NIF_TIP;
-                data.hIcon = newIcon.Handle;
-                data.szTip = Trim125(tip);
-                bool ok = Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, ref data);
-                if (!ok && allowAdd)
-                {
-                    data.uFlags = Win32.NIF_MESSAGE | Win32.NIF_ICON | Win32.NIF_TIP;
-                    data.uCallbackMessage = CallbackMessage;
-                    ok = Win32.Shell_NotifyIconW(Win32.NIM_ADD, ref data);
-                    _trayAdded = ok;
-                }
-                if (ok)
-                {
-                    Icon old = _trayIcon; _trayIcon = newIcon; old.Dispose();
-                }
-                else
-                {
-                    newIcon.Dispose();
-                }
+                desired = 1;
+                UpdateTrayIcon(FirstTrayIconId, TrayIconFactory.CreateFallback(),
+                    _scanning ? "无线设备电量 · 正在读取 2.4G 设备…" : "无线设备电量 · 未发现受支持的 2.4G 设备");
             }
             else
             {
-                Icon old = _trayIcon; _trayIcon = newIcon; if (old != null) old.Dispose();
-                Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
-                data.hWnd = _hwnd; data.uID = TrayIconID;
+                // One ring icon per device. Its outer ring shows the battery level and its
+                // centre contains the device glyph; the exact value is in the tooltip/panel.
+                desired = _devices.Count;
+                for (int i = 0; i < _devices.Count; i++)
+                {
+                    BatteryDevice d = _devices[i];
+                    bool live = d.Online && d.Percent.HasValue;
+                    UpdateTrayIcon(FirstTrayIconId + i,
+                        TrayIconFactory.Create(d.Kind, d.Percent, live, d.Charging, _theme.IsDark),
+                        BuildDeviceTooltip(d));
+                }
+            }
+            RemoveTrayIconsAbove(desired);
+            PromotePendingTrayIcons();
+        }
+
+        private void UpdateTrayIcon(int id, Icon newIcon, string tip)
+        {
+            bool existed = _trayIcons.ContainsKey(id);
+            Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
+            data.hWnd = _hwnd; data.uID = (uint)id;
+            data.uFlags = Win32.NIF_ICON | Win32.NIF_TIP;
+            data.hIcon = newIcon.Handle;
+            data.szTip = Trim125(tip);
+            bool ok = false;
+            if (existed)
+            {
+                ok = Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, ref data);
+            }
+            if (!ok)
+            {
+                // Also covers Explorer restarts: modify fails for icons the new shell doesn't know.
                 data.uFlags = Win32.NIF_MESSAGE | Win32.NIF_ICON | Win32.NIF_TIP;
                 data.uCallbackMessage = CallbackMessage;
-                data.hIcon = newIcon.Handle;
-                data.szTip = Trim125(tip);
-                _trayAdded = Win32.Shell_NotifyIconW(Win32.NIM_ADD, ref data);
-                if (!_trayAdded) Logger.Info("托盘图标暂时无法加入资源管理器（可能正在重启）：" + Marshal.GetLastWin32Error());
+                ok = Win32.Shell_NotifyIconW(Win32.NIM_ADD, ref data);
             }
+            if (ok)
+            {
+                Icon old;
+                if (_trayIcons.TryGetValue(id, out old) && old != null) old.Dispose();
+                _trayIcons[id] = newIcon;
+                if (!existed) _pendingTrayPromotions.Add(id);
+            }
+            else
+            {
+                newIcon.Dispose();
+                if (!existed)
+                    Logger.Info("托盘图标暂时无法加入资源管理器（可能正在重启）：" + Marshal.GetLastWin32Error());
+            }
+        }
+
+        private void RemoveTrayIconsAbove(int count)
+        {
+            List<int> extra = new List<int>();
+            foreach (int id in _trayIcons.Keys) if (id > count) extra.Add(id);
+            foreach (int id in extra)
+            {
+                Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
+                data.hWnd = _hwnd; data.uID = (uint)id;
+                Win32.Shell_NotifyIconW(Win32.NIM_DELETE, ref data);
+                Icon icon;
+                if (_trayIcons.TryGetValue(id, out icon) && icon != null)
+                {
+                    try { icon.Dispose(); } catch { }
+                }
+                _trayIcons.Remove(id);
+                _pendingTrayPromotions.Remove(id);
+            }
+        }
+
+        // Windows 11 puts newly added tray icons in the overflow flyout by default. The Shell
+        // records the user's choice for each UID in NotifyIconSettings; mark a device icon as
+        // promoted once, when it is first created, so per-device icons appear directly on the
+        // taskbar. An explicit IsPromoted=0 (the user disabled it) is left untouched.
+        private void PromotePendingTrayIcons()
+        {
+            if (_pendingTrayPromotions.Count == 0) return;
+            try
+            {
+                string exePath = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+                using (RegistryKey settings = Registry.CurrentUser.OpenSubKey(
+                    @"Control Panel\NotifyIconSettings", true))
+                {
+                    if (settings == null) return;
+                    foreach (string subName in settings.GetSubKeyNames())
+                    {
+                        using (RegistryKey sub = settings.OpenSubKey(subName, true))
+                        {
+                            if (sub == null) continue;
+                            string registeredPath = sub.GetValue("ExecutablePath") as string;
+                            if (string.IsNullOrEmpty(registeredPath)) continue;
+                            try
+                            {
+                                if (!string.Equals(Path.GetFullPath(registeredPath), exePath,
+                                        StringComparison.OrdinalIgnoreCase)) continue;
+                            }
+                            catch { continue; }
+                            int uid;
+                            try { uid = Convert.ToInt32(sub.GetValue("UID")); }
+                            catch { continue; }
+                            if (!_pendingTrayPromotions.Contains(uid)) continue;
+                            try
+                            {
+                                object promoted = sub.GetValue("IsPromoted");
+                                if (promoted == null)
+                                    sub.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
+                            }
+                            catch { }
+                            _pendingTrayPromotions.Remove(uid);
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         private void ShowBalloonTip(string title, string text)
         {
-            if (_hwnd == IntPtr.Zero || !_trayAdded) return;
+            if (_hwnd == IntPtr.Zero || _trayIcons.Count == 0) return;
+            int firstId = FirstTrayIconId;
+            if (!_trayIcons.ContainsKey(firstId))
+            {
+                foreach (int id in _trayIcons.Keys) { firstId = id; break; }
+            }
             Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
-            data.hWnd = _hwnd; data.uID = TrayIconID;
+            data.hWnd = _hwnd; data.uID = (uint)firstId;
             data.uFlags = Win32.NIF_INFO;
             data.szInfoTitle = title.Length > 60 ? title.Substring(0, 60) : title;
             data.szInfo = text.Length > 250 ? text.Substring(0, 250) : text;
@@ -557,11 +706,22 @@ namespace WirelessBatteryTray
 
         private void RemoveTrayIcon()
         {
-            if (!_trayAdded || _hwnd == IntPtr.Zero) return;
-            Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
-            data.hWnd = _hwnd; data.uID = TrayIconID;
-            Win32.Shell_NotifyIconW(Win32.NIM_DELETE, ref data);
-            _trayAdded = false;
+            foreach (int id in new List<int>(_trayIcons.Keys))
+            {
+                if (_hwnd != IntPtr.Zero)
+                {
+                    Win32.NOTIFYICONDATA data = Win32.NewNotifyIconData();
+                    data.hWnd = _hwnd; data.uID = (uint)id;
+                    Win32.Shell_NotifyIconW(Win32.NIM_DELETE, ref data);
+                }
+                Icon icon;
+                if (_trayIcons.TryGetValue(id, out icon) && icon != null)
+                {
+                    try { icon.Dispose(); } catch { }
+                }
+            }
+            _trayIcons.Clear();
+            _pendingTrayPromotions.Clear();
         }
 
         private static string Trim125(string text)
@@ -570,75 +730,15 @@ namespace WirelessBatteryTray
             return text.Length <= 125 ? text : text.Substring(0, 124) + "…";
         }
 
-        private void ChooseTrayBattery(out int? chosen, out bool live, out bool charging)
+        private static string BuildDeviceTooltip(BatteryDevice d)
         {
-            chosen = null; live = false; charging = false;
-            BatteryDevice lowestLive = null;
-            foreach (BatteryDevice d in _devices)
-            {
-                if (!d.Online || !d.Percent.HasValue) continue;
-                if (lowestLive == null || d.Percent.Value < lowestLive.Percent.Value) lowestLive = d;
-            }
-            if (lowestLive != null)
-            {
-                chosen = lowestLive.Percent; live = true; charging = lowestLive.Charging;
-                return;
-            }
-            BatteryDevice lowestCached = null;
-            foreach (BatteryDevice d in _devices)
-            {
-                if (!d.Percent.HasValue) continue;
-                if (lowestCached == null || d.Percent.Value < lowestCached.Percent.Value) lowestCached = d;
-            }
-            if (lowestCached != null) chosen = lowestCached.Percent;
-        }
-
-        private string BuildTooltip(int? chosen)
-        {
-            const string prefix = "无线设备电量 · ";
-            if (_devices.Count == 0)
-            {
-                if (_scanning) return "无线设备电量 · 正在读取 2.4G 设备…";
-                return "无线设备电量 · 未发现受支持的 2.4G 设备";
-            }
-            int liveCount = 0, staleCount = 0;
-            List<string> parts = new List<string>();
-            BatteryDevice staleOne = null;
-            foreach (BatteryDevice d in _devices)
-            {
-                if (d.Online && d.Percent.HasValue)
-                {
-                    liveCount++;
-                    parts.Add(d.Name + " " + d.Percent.Value + "%" + (d.Charging ? " 充电中" : ""));
-                }
-                else if (d.Percent.HasValue)
-                {
-                    staleCount++;
-                    if (staleOne == null) staleOne = d;
-                }
-            }
-            if (liveCount > 0)
-            {
-                string full = prefix + string.Join(" · ", parts.ToArray());
-                if (staleCount > 0) full += "；" + staleCount + " 台休眠";
-                if (full.Length <= 63) return full;
-                string compact = prefix + liveCount + " 台在线 · 最低 " + (chosen.HasValue ? chosen.Value + "%" : "--");
-                if (staleCount > 0) compact += " · " + staleCount + " 台休眠";
-                return TrimTooltip(compact);
-            }
-            if (staleCount > 0)
-            {
-                if (staleCount == 1 && staleOne != null)
-                    return TrimTooltip(prefix + staleOne.Name + " 离线 · 上次 " + staleOne.Percent.Value + "%");
-                return TrimTooltip(prefix + staleCount + " 台休眠 · 上次 " + (chosen.HasValue ? chosen.Value + "%" : "--"));
-            }
-            return TrimTooltip(prefix + _devices[0].Name + " " + (_devices[0].StatusLine ?? "等待响应"));
-        }
-
-        private static string TrimTooltip(string text)
-        {
-            if (text.Length <= 63) return text;
-            return text.Substring(0, 62) + "…";
+            string text = string.IsNullOrWhiteSpace(d.Name) ? "无线设备" : d.Name.Trim();
+            if (d.Percent.HasValue) text += " · " + d.Percent.Value + "%";
+            if (d.Charging) text += " · 充电中";
+            else if (d.Online) text += " · 已连接";
+            else if (d.Percent.HasValue) text += " · 上次读数";
+            else if (!string.IsNullOrWhiteSpace(d.StatusLine)) text += " · " + d.StatusLine.Trim();
+            return Trim125(text);
         }
 
         // ------------------------------------------------------------------ show / hide / layout
@@ -646,7 +746,11 @@ namespace WirelessBatteryTray
         private void ShowPanel(bool force)
         {
             if (!force && (uint)(Environment.TickCount - _lastAutoHideTick) < 350) return;
+            // The single-instance launcher broadcasts ShowPanel four times. Once the panel is
+            // already visible, extra copies must not restart the entrance animation.
+            if (_isVisible) return;
             _theme = UiTheme.Current;
+            EnsureFonts();
             ApplyWindowShape();
             Win32.POINT pt;
             Win32.GetCursorPos(out pt);
@@ -656,16 +760,31 @@ namespace WirelessBatteryTray
             _winWidth = (int)Math.Round(LogicalWidth * s);
             _winHeight = (int)Math.Round((layout.FooterTop + FooterButtonHeight + BottomPad) * s);
             PositionForMonitor(monitor, _winWidth, _winHeight);
+            // Capture what is actually behind the hidden panel just before it appears. This
+            // gives the frosted-glass backdrop its live desktop/window colour on every show.
+            if (!_isVisible)
+            {
+                CaptureBackdrop();
+                _showAnimating = true;
+                _showAnimStart = 0; // start the clock only once the window is visible
+            }
             _isVisible = true;
             _hot = HotPart.None;
             _trackingMouse = false;
             _scroll = ClampScroll(_scroll);
+            RedrawLayered();
             Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
             Win32.SetForegroundWindow(_hwnd);
             Win32.BringWindowToTop(_hwnd);
             ApplyWindowShape();
+            if (_showAnimating)
+            {
+                // The surface was rendered while hidden at progress 0. Count real time only
+                // after the window is on screen, so the first frame never jumps ahead.
+                _showAnimStart = Environment.TickCount;
+                PushLayeredSurface();
+            }
             UpdateAnimTimer();
-            Invalidate();
             if (!_scanning && unchecked((uint)(Environment.TickCount - _lastScanAttemptTick)) > 8000)
                 BeginScan(false);
         }
@@ -674,9 +793,12 @@ namespace WirelessBatteryTray
         {
             if (!_isVisible) return;
             _isVisible = false;
+            _showAnimating = false;
             _hot = HotPart.None;
             Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
+            ReleaseRenderResources();
             UpdateAnimTimer();
+            TrimMemory();
         }
 
         private void PositionForMonitor(IntPtr monitor, int width, int height)
@@ -692,6 +814,8 @@ namespace WirelessBatteryTray
             else { x = info.rcWork.Right - width - margin; y = info.rcWork.Bottom - height - margin; }
             x = Math.Max(info.rcWork.Left + 4, Math.Min(x, info.rcWork.Right - width - 4));
             y = Math.Max(info.rcWork.Top + 4, Math.Min(y, info.rcWork.Bottom - height - 4));
+            _panelLeft = x;
+            _panelTop = y;
             Win32.SetWindowPos(_hwnd, IntPtr.Zero, x, y, width, height, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
         }
 
@@ -718,25 +842,11 @@ namespace WirelessBatteryTray
         private void ApplyWindowShape()
         {
             if (_hwnd == IntPtr.Zero) return;
-            int preference = Win32.DWMWCP_ROUND;
-            int hr = 1;
-            try { hr = Win32.DwmSetWindowAttribute(_hwnd, Win32.DWM_WINDOW_CORNER_PREFERENCE, ref preference, 4); }
-            catch { hr = 1; }
-            if (hr == 0)
-            {
-                _usingCustomRegion = false;
-                int color = _theme.WindowBorder.R | (_theme.WindowBorder.G << 8) | (_theme.WindowBorder.B << 16);
-                try { Win32.DwmSetWindowAttribute(_hwnd, Win32.DWM_BORDER_COLOR, ref color, 4); } catch { }
-                return;
-            }
-            _usingCustomRegion = true;
-            int w = Math.Max(1, _winWidth), h = Math.Max(1, _winHeight);
-            int r = (int)Math.Round(CornerRadius * 2f * DpiScale);
-            IntPtr region = Win32.CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-            if (region != IntPtr.Zero && Win32.SetWindowRgn(_hwnd, region, true) == 0)
-            {
-                // On failure the region is not owned by the window; nothing critical depends on it.
-            }
+            // We shape the window from the antialiased alpha surface (UpdateLayeredWindow),
+            // not from a binary window region, so let DWM keep the outer bounds square.
+            int preference = Win32.DWMWCP_DONOTROUND;
+            try { Win32.DwmSetWindowAttribute(_hwnd, Win32.DWM_WINDOW_CORNER_PREFERENCE, ref preference, 4); }
+            catch { }
         }
 
         // ------------------------------------------------------------------ mouse
@@ -802,7 +912,7 @@ namespace WirelessBatteryTray
             _lastScanAttemptTick = Environment.TickCount;
             _hot = HotPart.None;
             UpdateAnimTimer();
-            UpdateTrayVisual(false);
+            UpdateTrayVisual();
             Invalidate();
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -853,12 +963,18 @@ namespace WirelessBatteryTray
                 }
             }
             UpdateBoundsForContent(_isVisible);
-            UpdateTrayVisual(false);
+            UpdateTrayVisual();
             if (_isVisible) Invalidate();
             if (_scanQueued)
             {
                 _scanQueued = false;
                 BeginScan(false);
+            }
+            else if (!_isVisible)
+            {
+                // A background scan allocates fresh device/display lists. When the panel is
+                // hidden, trim them again so idle memory stays low after the scan completes.
+                TrimMemory();
             }
         }
 
@@ -895,8 +1011,14 @@ namespace WirelessBatteryTray
         {
             try { if (!_exiting && _hwnd != IntPtr.Zero) { RemoveTrayIcon(); Win32.DestroyWindow(_hwnd); } } catch { }
             _hwnd = IntPtr.Zero;
-            try { if (_trayIcon != null) { _trayIcon.Dispose(); _trayIcon = null; } } catch { }
+            try
+            {
+                foreach (Icon icon in _trayIcons.Values) { if (icon != null) icon.Dispose(); }
+                _trayIcons.Clear();
+            }
+            catch { }
             try { _lifetimeCts.Dispose(); } catch { }
+            ReleaseRenderResources();
             DisposeFonts();
             if (_classAtom != 0) { try { Win32.UnregisterClassW(WindowClassName, _hInstance); } catch { } }
         }
@@ -912,6 +1034,291 @@ namespace WirelessBatteryTray
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+        /// <summary>
+        /// Snapshot the screen behind the (still hidden) panel and blur it. Keeping the blurred
+        /// snapshot as an opaque client-side layer works on plain GDI windows and older Windows
+        /// versions as well, unlike layered-window-only acrylic APIs.
+        /// </summary>
+        private void CaptureBackdrop()
+        {
+            ReleaseBackdrop();
+            try
+            {
+                Win32.RECT rect;
+                if (!Win32.GetWindowRect(_hwnd, out rect)) return;
+                int w = rect.Right - rect.Left;
+                int h = rect.Bottom - rect.Top;
+                if (w < 16 || h < 16) return;
+                using (Bitmap raw = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(raw))
+                        g.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(w, h));
+                    int radius = Math.Max(6, (int)Math.Round(16f * DpiScale));
+                    _backdropBlur = BlurBackdrop(raw, radius);
+                }
+            }
+            catch (Exception ex)
+            {
+                ReleaseBackdrop();
+                Logger.Info("无法捕获面板背景，使用纯色回退：" + ex.Message);
+            }
+        }
+
+        private void ReleaseBackdrop()
+        {
+            Bitmap old = _backdropBlur;
+            _backdropBlur = null;
+            if (old != null) { try { old.Dispose(); } catch { } }
+        }
+
+        private static Bitmap BlurBackdrop(Bitmap source, int radius)
+        {
+            int w = source.Width, h = source.Height, count = w * h;
+            Rectangle all = new Rectangle(0, 0, w, h);
+            int[] pixels = new int[count];
+            BitmapData data = source.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try { Marshal.Copy(data.Scan0, pixels, 0, count); }
+            finally { source.UnlockBits(data); }
+
+            int[] temp = new int[count];
+            for (int pass = 0; pass < 3; pass++)
+            {
+                BlurHorizontal(pixels, temp, w, h, radius);
+                BlurVertical(temp, pixels, w, h, radius);
+            }
+
+            Bitmap blurred = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            BitmapData outData = blurred.LockBits(all, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try { Marshal.Copy(pixels, 0, outData.Scan0, count); }
+            finally { blurred.UnlockBits(outData); }
+            return blurred;
+        }
+
+        // Three separable box-blur passes give a fast, smooth approximation of a Gaussian blur.
+        private static void BlurHorizontal(int[] src, int[] dst, int w, int h, int r)
+        {
+            int window = r * 2 + 1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * w, sa = 0, sr = 0, sg = 0, sb = 0;
+                for (int k = -r; k <= r; k++)
+                {
+                    int p = src[row + Math.Max(0, Math.Min(w - 1, k))];
+                    sa += (p >> 24) & 255; sr += (p >> 16) & 255;
+                    sg += (p >> 8) & 255; sb += p & 255;
+                }
+                for (int x = 0; x < w; x++)
+                {
+                    dst[row + x] = ((sa / window) << 24) | ((sr / window) << 16) |
+                        ((sg / window) << 8) | (sb / window);
+                    int outgoing = src[row + Math.Max(0, x - r)];
+                    int incoming = src[row + Math.Min(w - 1, x + r + 1)];
+                    sa += ((incoming >> 24) & 255) - ((outgoing >> 24) & 255);
+                    sr += ((incoming >> 16) & 255) - ((outgoing >> 16) & 255);
+                    sg += ((incoming >> 8) & 255) - ((outgoing >> 8) & 255);
+                    sb += (incoming & 255) - (outgoing & 255);
+                }
+            }
+        }
+
+        private static void BlurVertical(int[] src, int[] dst, int w, int h, int r)
+        {
+            int window = r * 2 + 1;
+            for (int x = 0; x < w; x++)
+            {
+                int sa = 0, sr = 0, sg = 0, sb = 0;
+                for (int k = -r; k <= r; k++)
+                {
+                    int p = src[Math.Max(0, Math.Min(h - 1, k)) * w + x];
+                    sa += (p >> 24) & 255; sr += (p >> 16) & 255;
+                    sg += (p >> 8) & 255; sb += p & 255;
+                }
+                for (int y = 0; y < h; y++)
+                {
+                    int index = y * w + x;
+                    dst[index] = ((sa / window) << 24) | ((sr / window) << 16) |
+                        ((sg / window) << 8) | (sb / window);
+                    int outgoing = src[Math.Max(0, y - r) * w + x];
+                    int incoming = src[Math.Min(h - 1, y + r + 1) * w + x];
+                    sa += ((incoming >> 24) & 255) - ((outgoing >> 24) & 255);
+                    sr += ((incoming >> 16) & 255) - ((outgoing >> 16) & 255);
+                    sg += ((incoming >> 8) & 255) - ((outgoing >> 8) & 255);
+                    sb += (incoming & 255) - (outgoing & 255);
+                }
+            }
+        }
+
+        private void EnsureSurface()
+        {
+            if (_surface != null && _surfaceGraphics != null && _roundedMask != null &&
+                _surface.Width == _winWidth && _surface.Height == _winHeight) return;
+            ReleaseSurface();
+            _surface = new Bitmap(_winWidth, _winHeight, PixelFormat.Format32bppPArgb);
+            _surfaceGraphics = Graphics.FromImage(_surface);
+            _roundedMask = BuildRoundedMask(_winWidth, _winHeight);
+        }
+
+        private Bitmap BuildRoundedMask(int w, int h)
+        {
+            Bitmap mask = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(mask))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                using (GraphicsPath shape = GraphicsUtil.RoundedRect(new RectangleF(0f, 0f, w, h), CornerRadius * DpiScale))
+                using (SolidBrush white = new SolidBrush(Color.White))
+                    g.FillPath(white, shape);
+            }
+            return mask;
+        }
+
+        /// <summary>
+        /// Reuse one off-screen surface (and its Graphics/mask) instead of allocating bitmaps on
+        /// every hover/refresh repaint; all are disposed when the panel hides.
+        /// </summary>
+        private void RedrawLayered()
+        {
+            if (_hwnd == IntPtr.Zero || _winWidth < 1 || _winHeight < 1) return;
+            try
+            {
+                EnsureSurface();
+                Render(_surfaceGraphics);
+                _surfaceGraphics.Flush();
+                ApplyRoundedMask();
+                DiscardLayeredBitmap();
+                PushLayeredSurface();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("绘制面板失败。", ex);
+            }
+        }
+
+        /// <summary>Multiply the surface alpha by an antialiased rounded-rectangle mask.</summary>
+        private void ApplyRoundedMask()
+        {
+            if (_surface == null || _roundedMask == null) return;
+            Rectangle all = new Rectangle(0, 0, _surface.Width, _surface.Height);
+            BitmapData pixels = _surface.LockBits(all, ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+            BitmapData mask = _roundedMask.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int y = 0; y < all.Height; y++)
+                {
+                    IntPtr pRow = IntPtr.Add(pixels.Scan0, y * pixels.Stride);
+                    IntPtr mRow = IntPtr.Add(mask.Scan0, y * mask.Stride);
+                    for (int x = 0; x < all.Width; x++)
+                    {
+                        int a = (Marshal.ReadInt32(mRow, x * 4) >> 24) & 255;
+                        if (a == 255) continue;
+                        if (a == 0) { Marshal.WriteInt32(pRow, x * 4, 0); continue; }
+                        int p = Marshal.ReadInt32(pRow, x * 4);
+                        int b = ((p & 255) * a) / 255;
+                        int g = (((p >> 8) & 255) * a) / 255;
+                        int r = (((p >> 16) & 255) * a) / 255;
+                        Marshal.WriteInt32(pRow, x * 4, (a << 24) | (r << 16) | (g << 8) | b);
+                    }
+                }
+            }
+            finally
+            {
+                _surface.UnlockBits(pixels);
+                _roundedMask.UnlockBits(mask);
+            }
+        }
+
+        private void PushLayeredSurface()
+        {
+            if (_surface == null || _surfaceGraphics == null) return;
+            IntPtr screen = Win32.GetDC(IntPtr.Zero);
+            if (screen == IntPtr.Zero) return;
+            IntPtr memoryDc = Win32.CreateCompatibleDC(screen);
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr oldBitmap = IntPtr.Zero;
+            try
+            {
+                // Reuse one HBITMAP across the animation frames; only a real content repaint
+                // (RedrawLayered) creates a fresh one.
+                if (_layeredBitmap == IntPtr.Zero)
+                    _layeredBitmap = _surface.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
+                hBitmap = _layeredBitmap;
+                oldBitmap = Win32.SelectObject(memoryDc, hBitmap);
+                float progress = ShowAnimationProgress();
+                byte opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255f * progress)));
+                int slideY = (int)Math.Round((1f - progress) * 7f * DpiScale);
+                // Always anchor to the stored final position. UpdateLayeredWindow's pptDst
+                // really moves the window; deriving each frame from GetWindowRect would
+                // accumulate the downward slide and leave the panel over the taskbar.
+                Win32.POINT destination = new Win32.POINT { X = _panelLeft, Y = _panelTop + slideY };
+                Win32.POINT sourcePoint = new Win32.POINT();
+                Win32.SIZE size = new Win32.SIZE { cx = _surface.Width, cy = _surface.Height };
+                Win32.BLENDFUNCTION blend = new Win32.BLENDFUNCTION
+                {
+                    BlendOp = Win32.AC_SRC_OVER, BlendFlags = 0,
+                    SourceConstantAlpha = opacity, AlphaFormat = Win32.AC_SRC_ALPHA
+                };
+                bool ok = Win32.UpdateLayeredWindow(_hwnd, screen, ref destination, ref size,
+                    memoryDc, ref sourcePoint, 0, ref blend, Win32.ULW_ALPHA);
+                if (!ok && !_layeredErrorLogged)
+                {
+                    _layeredErrorLogged = true;
+                    Logger.Info("更新分层窗口失败（Win32 错误 " + Marshal.GetLastWin32Error() + "）。");
+                }
+            }
+            finally
+            {
+                if (oldBitmap != IntPtr.Zero) Win32.SelectObject(memoryDc, oldBitmap);
+                if (memoryDc != IntPtr.Zero) Win32.DeleteDC(memoryDc);
+                Win32.ReleaseDC(IntPtr.Zero, screen);
+            }
+        }
+
+        private void DiscardLayeredBitmap()
+        {
+            IntPtr old = _layeredBitmap;
+            _layeredBitmap = IntPtr.Zero;
+            if (old != IntPtr.Zero) { try { Win32.DeleteObject(old); } catch { } }
+        }
+
+        private void ReleaseSurface()
+        {
+            DiscardLayeredBitmap();
+            Graphics graphics = _surfaceGraphics;
+            _surfaceGraphics = null;
+            if (graphics != null) { try { graphics.Dispose(); } catch { } }
+            Bitmap surface = _surface;
+            _surface = null;
+            if (surface != null) { try { surface.Dispose(); } catch { } }
+            Bitmap mask = _roundedMask;
+            _roundedMask = null;
+            if (mask != null) { try { mask.Dispose(); } catch { } }
+        }
+
+        private void ReleaseRenderResources()
+        {
+            ReleaseBackdrop();
+            ReleaseSurface();
+        }
+
+        private static void TrimMemory()
+        {
+            try
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode =
+                    System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            }
+            catch { }
+            try
+            {
+                Win32.SetProcessWorkingSetSize(Win32.GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+            }
+            catch { }
+        }
 
         // ------------------------------------------------------------------ render
 
@@ -952,7 +1359,21 @@ namespace WirelessBatteryTray
         private void Render(Graphics g)
         {
             float s = DpiScale;
-            g.Clear(_theme.WindowBg);
+            g.ResetTransform();
+            g.ResetClip();
+            g.CompositingMode = CompositingMode.SourceOver;
+            bool glass = _backdropBlur != null;
+            if (glass)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(_backdropBlur, new Rectangle(0, 0, Math.Max(1, _winWidth), Math.Max(1, _winHeight)),
+                    0, 0, _backdropBlur.Width, _backdropBlur.Height, GraphicsUnit.Pixel);
+            }
+            else
+            {
+                g.Clear(_theme.WindowBg);
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -960,8 +1381,22 @@ namespace WirelessBatteryTray
             g.ScaleTransform(s, s);
             LogicalLayout layout = GetLayout();
             float logicalHeight = layout.FooterTop + FooterButtonHeight + BottomPad;
-            GraphicsUtil.DrawRounded(g, _theme.WindowBorder, 1f,
-                new RectangleF(0.5f, 0.5f, LogicalWidth - 1f, logicalHeight - 1f), CornerRadius - 0.5f);
+            if (glass)
+            {
+                // Let the blurred wallpaper show through a milky, mostly transparent tint.
+                int tintAlpha = _theme.IsDark ? 156 : 92;
+                using (SolidBrush tint = new SolidBrush(Color.FromArgb(tintAlpha,
+                    _theme.WindowBg.R, _theme.WindowBg.G, _theme.WindowBg.B)))
+                    g.FillRectangle(tint, 0f, 0f, LogicalWidth, logicalHeight);
+                Color border = _theme.IsDark ? Color.FromArgb(85, 255, 255, 255) : Color.FromArgb(220, 255, 255, 255);
+                GraphicsUtil.DrawRounded(g, border, 1f,
+                    new RectangleF(0.5f, 0.5f, LogicalWidth - 1f, logicalHeight - 1f), CornerRadius - 0.5f);
+            }
+            else
+            {
+                GraphicsUtil.DrawRounded(g, _theme.WindowBorder, 1f,
+                    new RectangleF(0.5f, 0.5f, LogicalWidth - 1f, logicalHeight - 1f), CornerRadius - 0.5f);
+            }
             DrawHeader(g, layout);
             if (_devices.Count == 0) DrawEmptyState(g, layout);
             else DrawDeviceList(g, layout);
@@ -1035,7 +1470,8 @@ namespace WirelessBatteryTray
         {
             float rightLimit = LogicalWidth - Pad - (layout.Overflow ? 8f : 0f);
             RectangleF card = new RectangleF(Pad, y, rightLimit - Pad, RowHeight);
-            GraphicsUtil.FillRounded(g, _theme.CardBg, card, 14f);
+            Color cardFill = _backdropBlur == null ? _theme.CardBg : Color.FromArgb(204, _theme.CardBg);
+            GraphicsUtil.FillRounded(g, cardFill, card, 14f);
             GraphicsUtil.DrawRounded(g, _theme.CardBorder, 1f,
                 new RectangleF(card.X + 0.5f, card.Y + 0.5f, card.Width - 1f, card.Height - 1f), 13.5f);
 
