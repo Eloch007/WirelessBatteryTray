@@ -10,6 +10,12 @@
 
 > 安装到用户目录后，托盘图标在任务栏上实际显示的效果（绿色 52% 即在线最低电量）。
 
+## Download
+
+Download the latest Windows release from [GitHub Releases](https://github.com/Eloch007/WirelessBatteryTray/releases/latest).
+
+This project uses the SignPath Foundation for code signing. The current v2.4.0 release predates the signing setup and is unsigned; signed releases will be published through the signed-release workflow after the SignPath Foundation application is approved.
+
 ## 这个版本改进了什么
 
 1. **更多 2.4G 协议自动识别**
