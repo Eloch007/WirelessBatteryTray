@@ -1,0 +1,196 @@
+# 无线设备电量（WirelessBatteryTray）v2.4.0
+
+一个轻量、离线的 Windows 任务栏通知区域小工具：**自动识别 2.4G USB 接收器连接的无线鼠标、键盘、耳机等设备，并在任务栏上显示电量**。左键单击托盘图标打开电量面板；图标本身直接显示当前最低电量。
+
+![电量面板：本机实测 GameSir 52% / Razer 95%](screenshots/preview-live.png)
+
+> 截图为 v2.4.0 同一界面在本机实测的读数：新接入的 GameSir 无线手柄 52%，Razer Viper V2 Pro 95%。
+
+![任务栏托盘图标实测：绿色 52%](screenshots/tray-actual.png)
+
+> 安装到用户目录后，托盘图标在任务栏上实际显示的效果（绿色 52% 即在线最低电量）。
+
+## 这个版本改进了什么
+
+1. **更多 2.4G 协议自动识别**
+   - 原有：Razer、VXE / VGN / ATK（Evision 2.4G 键盘）。
+   - 新增：**Logitech HID++ 2.0 / 1.0**，通过探查设备支持的功能自动读取，不依赖型号表：
+     - UnifiedBattery（`0x1004`）
+     - BatteryStatus（`0x1000`）
+     - BatteryVoltage（`0x1001`，按锂离子电压曲线换算）
+     - HID++ 1.0 电量寄存器（`0x0D` 精确百分比、`0x07` 电量档位）
+     - 接收器配对设备（逐个索引探测）与直连 HID++ 设备（索引 `0xFF`）。
+   - 接入 USB 设备时监听 `WM_DEVICECHANGE`，约 1 秒内自动重新扫描，无需手工刷新或配置。
+   - v2.1.0 新增：**GameSir 2.4G 手柄**（`FF7A:0001`，65 字节非编号输入/输出报告）。本机新接入的 `3537:1098`（Nova 2 一类）实测读到 **52%**；状态请求 `00 01 01`，电量位于完整回复的第 19 字节，`0xFF` 表示正在充电。支持 `1098 / 10BD / 100F / 1040 / 1141 / 105A / 10BE` 这组状态 PID。
+   - v2.3.0 根据你提供的未覆盖报告新增：
+     - **AULA / MCHOSE / Redragon / Cyberlynx BY 键盘**：`3554:FA09`、`3554:FB40`、`41E4:2001`、`41E4:2004`、`258A:01BB`、`05AC:024F` 接收器，`FF02/FF04:0002` 的 20 字节报告，`13 4A` 电量请求。报告中的 `3554:FA09` 已加入。
+     - **CompX report 8 鼠标**：17 字节 `FF02:0002` 报告，命令 `08 03`（连接状态）与 `08 04`（电量/充电）。支持 BatteryHub CompX 表中的 101 个 VID/PID（ATK、VXE、VGN、Pulsar、LAMZU、Kysona、Redragon 等），包括报告中的 `373B:10C9`（产品串 `NK mouse NANO dongle`，显示为 ATK 无线鼠标）。
+     - 将 DJP 的 `001F:BA1C`、`00FF:BACC` 虚拟多点触控设备从候选中排除（误报）。
+2. **更低内存占用**
+   - 移除了 Windows Forms、System.Web、System.Web.Extensions 依赖；界面改为一个原生 Win32 窗口 + GDI+ 自绘，JSON 也由内置的小型读写器处理。
+   - 本机实测（Windows 11 Build 26300，2560×1600 @175%，GameSir 与 Razer 两台真实设备在线）：
+
+     | 状态 | 专用工作集（任务管理器“内存”） | 总工作集 | Private Bytes |
+     |---|---:|---:|---:|
+     | v1.0.0，隐藏到托盘 | 13.03 MB | 59.71 MB | 32.39 MB |
+     | **v2.1.0，安装版后台运行（GameSir + Razer）** | **4.75 MB** | **29.67 MB** | **18.39 MB** |
+     | **v2.1.0，面板打开 + 两台在线设备** | **约 5.7 MB** | **约 36.7 MB** | **约 19.5 MB** |
+
+     即任务管理器口径的专用工作集下降约 **56%–63%**。实际数值随机型、系统字体、设备数量和系统版本变化。
+3. **更广的 Windows 兼容性**
+   - 仍是 AnyCPU 单 exe；Windows 10 1607 及以上、Windows 11 可运行（x64 实测；32 位 x86 与 Windows 11 ARM64 在具备 .NET Framework 4.x 时同样使用此 exe）。
+   - 只依赖 Windows 自带的 .NET Framework 4.6.2+（推荐 4.8）和系统 DLL；安装时不联网、不需要管理员权限。
+   - 运行不再依赖 Windows Forms 的 DPI 配置；原生 Per-Monitor V2、深色/浅色主题和 Windows 11 圆角均保留。
+4. **未覆盖设备自动生成诊断日志（v2.2.0 新增）**
+   - 每次扫描后，没有匹配到任何电量驱动、但具有厂商自定义 HID 集合或 `2.4G / Wireless / Receiver / Dongle / 无线 / 接收器` 等特征的设备会被列为“未覆盖候选”，并生成：
+     - `%LOCALAPPDATA%\WirelessBatteryTray\uncovered-devices.txt`（供人阅读）
+     - `%LOCALAPPDATA%\WirelessBatteryTray\uncovered-devices.json`（供脚本读取）
+   - 报告包含 VID/PID、产品/厂商字符串、每个顶层 HID 集合的 UsagePage / Usage / Input / Output / Feature 报告长度和实例 ID；**不包含按键、鼠标移动或报告内容**。
+   - 新增候选首次出现时写入 `app.log`；右键托盘菜单会出现「查看未覆盖设备日志」。
+   - 内置的 HIDI2C 触摸板和 DJP 虚拟多点触控设备会被过滤；已由 Razer / Evision / GameSir / CompX / AULA / Logitech 驱动处理的设备不会进入报告。
+
+5. **替换安装旧版本（v2.4.0 新增）**
+   - 运行新版安装包时先检测已安装版本，提示当前版本并尝试关闭旧版进程。
+   - 先在安装目录旁准备完整的新版本临时目录，再把旧安装目录整体移走、换入新目录；如果换入失败会自动恢复旧目录，不会出现新旧两份并存的半安装状态。
+   - 设置、缓存和日志位于 `%LOCALAPPDATA%\WirelessBatteryTray`，升级时保留；旧版安装目录里不再使用的旧文件会随目录替换一起清除（安装目录内的 fallback `data\` 也会保留）。
+   - 替换后重新写入开始菜单快捷方式、开机自启动项和卸载信息，卸载列表中的版本会更新为当前版本。
+
+## 支持设备与真实边界
+
+**2.4G 无线设备没有统一的系统电量接口。** 每个品牌使用自己的 USB HID 私有协议，有些廉价接收器根本不提供电量数据。因此没有任何程序能在不针对协议实现的情况下保证“识别所有品牌”；本工具的策略是：
+
+- 用 SetupAPI 枚举全部 HID 顶层集合，不要求用户选择接收器；
+- 对已知协议自动握手。设备/协议支持则显示；不支持的品牌不会出现（也不会误报电量）；
+- **当前支持列表**：
+
+| 系列 | 识别方式 | 说明 |
+|---|---|---|
+| **Razer** | VID `1532`，91 字节 Feature Report，`07/80` 电量、`07/84` 充电 | 含 Viper V2 Pro（`1532:00A6`）等使用该协议的无线鼠标/键盘。本机真机读到 96%–97% |
+| **VXE / VGN / ATK（Evision）** | VID `320F`，接收器 `320F:5088` 或线缆 `320F:5055`，`FF1C:0092` 报告 `04 SL SH 1A VV` | VXE V87、V87 RGB、VXE75/V2、VGN S99、V98pro V2 / V98 PRO / V98pro、N75 PRO、ATK V75X 等；本机 VXE V87 真机读到 100% |
+| **GameSir 2.4G 手柄** | VID `3537`，`FF7A:0001`，65 字节输入/输出报告，请求 `00 01 01` | PID `1098`（如 Nova 2）、`10BD`（Nova Vision 接收器）、`100F`、`1040`、`1141`、`105A`、`10BE`；本机新接入的 `3537:1098` 真机读到 **52%** |
+| **CompX report 8 鼠标** | VID `3554` / `373B` 等，`FF02:0002`，17 字节输入/输出报告，`08 03`、`08 04` | BatteryHub CompX 表中的 **101 个 VID/PID**（包括 `373B:10C9` / NK mouse NANO，显示为 ATK 无线鼠标）；依据用户报告新增，**未在开发机对应真机验证** |
+| **AULA / MCHOSE / Redragon / Cyberlynx BY 键盘** | `3554:FA09`、`3554:FB40`、`41E4:2001`、`41E4:2004`、`258A:01BB`、`05AC:024F`，`FF02/FF04:0002`，20 字节报告，`13 4A` | 报告中的 `3554:FA09`（`2.4G Wireless Receiver`）已加入；依据公开协议实现，**未在开发机对应真机验证** |
+| **Logitech HID++ 2.0 / 1.0** | VID `046D`，`FF00:0001/0002` 短/长报告，根功能发现电量功能 | 支持带 UnifiedBattery / BatteryStatus / BatteryVoltage 的接收器或直连鼠标/键盘，以及 HID++ 1.0 寄存器设备；**开发机无 Logitech 硬件，未做真机验证**，只通过协议辅助逻辑单元测试 |
+
+> 蓝牙设备（包括蓝牙耳机/蓝牙键鼠）不在本版本范围内，按最初要求只针对 2.4G USB 接收器设备。Logitech G 系列部分游戏耳机使用 ADC 电压曲线（`0x1F20`）等专用换算，本版本不读取这些设备。
+
+### 自动识别流程
+
+1. 启动时、每 60 秒、点击“立即刷新”或 `F5` 时全量枚举 HID。
+2. Razer：找 91 字节 Feature 集合，自动探测有效 Transaction ID。
+3. VXE/VGN/ATK：通过产品名识别已知 Evision 型号，优先使用线缆集合，其次使用 2.4G 接收器。
+4. Logitech：遍历 `FF00:0001/0002` 集合，向接收器索引 `1..6` 发送 HID++ ping，若无响应再试直连索引 `0xFF`，然后发现电量功能。
+5. GameSir：查找 `3537` 且 PID 属于状态手柄列表、`FF7A:0001` 且 I/O 至少 64 字节的集合，发送 `00 01 01` 并等待最多 650 ms。
+6. CompX：对 CompX 表内 VID/PID 的 17 字节厂商集合发送 `08 03`（查询鼠标是否连接）和 `08 04`（电量/充电）。
+7. AULA/MCHOSE：对 BY 接收器的 20 字节 `FF02/FF04:0002` 集合发送 `13 4A`，1.3 秒无回复则更换 PK 位重发，最多等 4 秒。
+8. 插入/拔出 USB 设备触发 `WM_DEVICECHANGE`，900 ms 去抖后自动重扫。新接收器不需要预先登记。
+9. 若发现不属于以上驱动的无线/厂商 HID 候选，写入未覆盖设备诊断报告（见下）。
+
+## 本机测试记录
+
+开发机：Windows 11 Build 26300，2560×1600 @175% 缩放。
+
+- **Razer Viper V2 Pro（`1532:00A6`）**：真机成功读取到 **95%–97%**，设备休眠时正确退回“当前未连接或已休眠”。
+- **VXE V87（`320F:5088`）**：真机成功读取到 **100%**；早期键盘休眠时曾正确显示“等待设备唤醒”，随后唤醒后自动读到。
+- **GameSir 无线手柄（`3537:1098`，产品字符串 `XBOX 360 For Windows`，厂商 `2.4G`）**：换入新接收器后被自动发现，真机成功读取到 **52%**（完整 65 字节状态回复的第 19 字节为 `0x34`）。
+- **按用户报告新增的 CompX（`373B:10C9`）与 AULA/MCHOSE（`3554:FA09`）驱动**：这两台设备在另一台 Windows 11 电脑上，尚未在开发机真机验证。用报告里的真实 JSON 回放验证：更新后 4 个候选全部处理完毕（2 个已加入驱动，2 个 DJP 虚拟设备被过滤），剩余未覆盖候选数为 **0**。
+- 智能刷新：两台设备同时响应时一次扫描约 0.15 秒；Evision 接收器默认 10 分钟内不重复询问（无响应/充电时 2 分钟后重试，手动刷新有 15 秒冷却），避免把键盘唤醒或耗电。
+- **131 项单元测试全部通过**（Razer、Evision、GameSir、CompX、AULA、Logitech 协议辅助逻辑、未覆盖设备报告、JSON、缓存与设置）。
+- 界面在 175% 缩放下经 CUA 截图验证；刷新、关闭、再次唤起正常。
+- 最终安装版运行在用户目录中，托盘图标已实际注册并显示 52%（见上方任务栏截图）；系统托盘设置中该图标为显示状态（`IsPromoted=1`）。
+- 实际替换安装测试：在 v2.3.0 运行中直接运行 v2.4.0 安装程序，旧进程被关闭，人为放置的两个旧版遗留文件被清除，`settings.json` 哈希保持不变，缓存保留；只运行一个 v2.4.0 进程，卸载项 `DisplayVersion=2.4.0`，开始菜单快捷方式与 Run 启动项均指向安装目录，未留下 stage/backup 目录。
+- 安装/卸载流程验证通过；安装包、源码包均从零解压/构建验证。
+
+## 安装与使用
+
+1. 完整解压 `无线设备电量-安装包-v2.4.0.zip`。
+2. 双击 **`安装.cmd`**（会复制到 `%LOCALAPPDATA%\Programs\WirelessBatteryTray`、创建开始菜单快捷方式、登记卸载项、启用开机自启动并启动程序；无需管理员权限）。
+   - **已经安装旧版本时直接运行新版 `安装.cmd` 即可**：会自动关闭旧版、替换旧安装目录并保留设置/缓存，然后启动新版本；在“设置 → 应用”的已安装应用中仍是同一个「无线设备电量」条目，不会多出一个版本。
+   - 需要先退出旧版时，可在旧版托盘图标右键菜单选择「退出」后重新运行安装程序。
+3. 未签名程序首次运行可能遇到 Windows SmartScreen 提示；确认来源可信后选择「更多信息 → 仍要运行」，或使用源码自行构建。
+4. **Windows 11 常把新托盘图标放进任务栏右下角的 `^`**：
+   - 打开 **设置 → 个性化 → 任务栏 → 其他系统托盘图标**，启用「无线设备电量」；或
+   - 点开 `^`，把「无线设备电量」拖到任务栏。
+
+### 操作
+
+- **左键托盘图标**：打开/关闭电量面板（`Esc` 关闭，`F5` 立即刷新）。
+- **右键托盘图标**：打开/关闭面板、立即刷新、开机自动启动、在图标中显示电量数字、查看未覆盖设备日志（有报告时可用）、退出。
+- 面板底部“立即刷新”；设备超过 4 台时在列表区滚轮滚动。
+- 面板中：绿色/橙色/红色分别对应 ≥50% / 20–49% / <20%；灰色表示休眠、缓存或等待；蓝色表示充电中。
+- 托盘数字取在线设备的最低电量；所有设备休眠时用灰色显示缓存的最低值。
+
+### 未覆盖设备日志（v2.2.0 起）
+
+当接入一个尚未支持电量协议的 2.4G 设备时，程序会自动生成两个诊断文件：
+
+- `%LOCALAPPDATA%\WirelessBatteryTray\uncovered-devices.txt`
+- `%LOCALAPPDATA%\WirelessBatteryTray\uncovered-devices.json`
+
+内容包括设备 `VID:PID`、产品与厂商字符串、所有相关顶层 HID 集合（UsagePage、Usage、输入/输出/Feature 报告长度）及实例 ID。它只记录协议识别所需的设备元数据，不采集使用数据。右键托盘图标选择 **查看未覆盖设备日志** 可直接打开文本版；把这两个文件连同设备品牌/型号发给开发者，就能按报告中的 VID/PID 和 HID 集合添加电量协议。
+
+没有遇到未覆盖设备时不会生成新的报告；之前生成的报告会保留，便于回看。已支持的设备、内置 HIDI2C 触摸板和 DJP 虚拟多点触控设备（`001F:BA1C`、`00FF:BACC`）不会被误记为未覆盖设备。
+
+### 数据与隐私
+
+程序不访问网络，不收集或上传数据。数据默认保存在 `%LOCALAPPDATA%\WirelessBatteryTray\`：
+- `settings.json`：偏好设置
+- `cache.json`：设备上次读数（启动时只作灰色缓存显示，不会当作在线值）
+- `app.log`：日志（超过 1 MB 自动轮换）
+
+若 `%LOCALAPPDATA%` 不可写，会依次改用程序旁的 `data\`、`%TEMP%\WirelessBatteryTray\`；可用环境变量 `WIRELESS_BATTERY_TRAY_DATA` 显式覆盖。
+
+### 卸载
+
+- **设置 → 应用 → 已安装的应用 → 无线设备电量 → 卸载**；或
+- 运行 `卸载.cmd` / `Uninstall.ps1`（`-Quiet` 静默，`-KeepData` 保留设置缓存）。
+
+## 已知限制
+
+- 只支持上表列出的协议；**不存在能读取所有 2.4G 品牌的通用方法**。Logitech、CompX、AULA/MCHOSE 的新增驱动尚未在开发机对应真机验证；其他品牌/协议需继续逐个加入驱动。
+- GameSir 目前只实现了 `FF7A:0001` 状态的 7 个 PID；GameSir 的 Cyclone 2、G7 Pro 等使用 `FFF0:0040` 报告 12 的型号尚未加入。
+- 某些共享 `3554:FA09` 等接收器的键盘型号不响应 `13 4A` 电量请求（例如 Redragon K673 使用独立的 0x0A 通知）；这类型号会显示「等待设备响应」，需要按型号继续适配。
+- “未覆盖设备日志”只记录**候选**设备及 HID 集合摘要，不读取或记录按键/报告载荷，也不代表该设备一定能加入支持；某些接收器本身没有可用的电量接口。
+- 不支持蓝牙设备；不支持 Windows 7/8.1 等已停止支持的旧系统（Win32 的 `GetDpiForWindow` 等接口自 Windows 10 1607 起可用）。
+- Logitech G 游戏耳机的 `0x1F20` ADC 电压曲线未实现，因此部分耳机不会显示；Logitech 休眠设备若接收器不回应 ping，本次扫描不会列出它（唤醒后下一轮自动出现）。
+- 设备休眠时电量是上次缓存，会在界面中用灰色和“休眠/上次读数”明确区分。
+- 程序为未签名构建，无法提供受信任发布者签名；Smart App Control 可能会阻止运行。
+
+## 从源码构建
+
+无需 Visual Studio 或 .NET SDK：只需要 Windows 自带的 .NET Framework 4.x `csc.exe` 和 PowerShell。
+
+```powershell
+pwsh -NoProfile -File .\build.ps1          # 编译 exe + 运行 131 项单元测试
+pwsh -NoProfile -File .\package.ps1         # 生成安装包与源码包到 release\
+```
+
+Windows PowerShell 5.1：`powershell -ExecutionPolicy Bypass -File .\build.ps1`。
+
+### 目录
+
+| 路径 | 内容 |
+|---|---|
+| `src/TrayWindow.cs` | 原生 Win32 窗口、托盘图标、菜单、自动刷新、自绘面板 |
+| `src/Win32.cs`、`src/Native.cs` | Win32 / Shell / DWM / SetupAPI / HID 的 P/Invoke 封装 |
+| `src/BatteryScanner.cs` | Razer、Evision、GameSir、CompX、AULA、Logitech 自动识别、去重、缓存与省电轮询 |
+| `src/GameSirDriver.cs` | GameSir `FF7A:0001` 状态手柄电量请求与解析 |
+| `src/CompXDriver.cs`、`src/CompXProducts.cs` | CompX report-8 鼠标协议、101 个 VID/PID 名称表 |
+| `src/AulaDriver.cs` | AULA / MCHOSE / Redragon / Cyberlynx BY 接收器 `13 4A` 协议 |
+| `src/UnsupportedDeviceTracker.cs` | 未覆盖 HID 候选筛选，生成 `uncovered-devices.txt/json` |
+| `src/LogitechDriver.cs` | Logitech HID++ 短/长报文、功能发现、电量功能读取 |
+| `src/Drawing.cs`、`src/TrayIconFactory.cs` | 矢量设备图标、动态托盘图标、主题 |
+| `src/Json.cs`、`src/AppSettings.cs` | 无第三方依赖的 JSON、设置与缓存读写 |
+| `src/Program.cs`、`src/StartupManager.cs`、`src/Models.cs` 等 | 入口、单实例、启动项、模型 |
+| `tests/DriverTests.cs` | 131 项单元测试 |
+| `tools/make_icon.py` | 生成 `assets/app.ico`（Pillow，仅开发时） |
+| `build.ps1`、`package.ps1` | 构建与打包 |
+
+### 添加新协议
+
+在 `BatteryScanner.Scan` 中新增一个扫描步骤，把读到的设备加入 `found`。`BatteryDevice` 需要 `Key`、`Name`、`Kind`、`Transport`、`Percent`、`Charging`、`Online`、`Stale`、`StatusLine`、`UpdatedUtcTicks`。托盘、面板、排序、缓存和刷新都会自动接入。私有协议请记录资料来源并补充到 `LICENSES.md`。
+
+## 许可与致谢
+
+本项目以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)、[LICENSES.md](LICENSES.md)。
+协议参考：BatteryHub（GPL-3.0）、OpenRazer、HaloBattery（MIT）、Solaar（GPL-2.0+）、BrimDeck（Apache-2.0）、mouse_tray。Logitech HID++ 与 GameSir 的格式和功能定义来自这些开源项目的协议事实；详见 `LICENSES.md`。
