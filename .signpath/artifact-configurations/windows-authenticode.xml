@@ -1,0 +1,13 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="WirelessBatteryTray.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <powershell-file path="Install.ps1">
+      <authenticode-sign/>
+    </powershell-file>
+    <powershell-file path="Uninstall.ps1">
+      <authenticode-sign/>
+    </powershell-file>
+  </zip-file>
+</artifact-configuration>

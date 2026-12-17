@@ -1,0 +1,38 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build and run tests
+        shell: pwsh
+        run: pwsh -NoProfile -File ./build.ps1
+
+      - name: Package unsigned build
+        shell: pwsh
+        run: pwsh -NoProfile -File ./package.ps1 -SkipBuild
+
+      - name: Upload unsigned packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: wireless-battery-tray-unsigned
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14

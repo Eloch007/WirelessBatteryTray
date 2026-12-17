@@ -107,7 +107,7 @@
 2. 双击 **`安装.cmd`**（会复制到 `%LOCALAPPDATA%\Programs\WirelessBatteryTray`、创建开始菜单快捷方式、登记卸载项、启用开机自启动并启动程序；无需管理员权限）。
    - **已经安装旧版本时直接运行新版 `安装.cmd` 即可**：会自动关闭旧版、替换旧安装目录并保留设置/缓存，然后启动新版本；在“设置 → 应用”的已安装应用中仍是同一个「无线设备电量」条目，不会多出一个版本。
    - 需要先退出旧版时，可在旧版托盘图标右键菜单选择「退出」后重新运行安装程序。
-3. 未签名程序首次运行可能遇到 Windows SmartScreen 提示；确认来源可信后选择「更多信息 → 仍要运行」，或使用源码自行构建。
+3. 在 SignPath 签名尚未生效前，首次运行可能遇到 Windows SmartScreen 提示；确认来源可信后选择「更多信息 → 仍要运行」，或使用源码自行构建。正式签名的申请与工作流配置见 [docs/SIGNPATH.md](https://github.com/Eloch007/WirelessBatteryTray/blob/main/docs/SIGNPATH.md)。
 4. **Windows 11 常把新托盘图标放进任务栏右下角的 `^`**：
    - 打开 **设置 → 个性化 → 任务栏 → 其他系统托盘图标**，启用「无线设备电量」；或
    - 点开 `^`，把「无线设备电量」拖到任务栏。
@@ -154,7 +154,7 @@
 - 不支持蓝牙设备；不支持 Windows 7/8.1 等已停止支持的旧系统（Win32 的 `GetDpiForWindow` 等接口自 Windows 10 1607 起可用）。
 - Logitech G 游戏耳机的 `0x1F20` ADC 电压曲线未实现，因此部分耳机不会显示；Logitech 休眠设备若接收器不回应 ping，本次扫描不会列出它（唤醒后下一轮自动出现）。
 - 设备休眠时电量是上次缓存，会在界面中用灰色和“休眠/上次读数”明确区分。
-- 程序为未签名构建，无法提供受信任发布者签名；Smart App Control 可能会阻止运行。
+- 当前 v2.4.0 的 Release 仍是未签名构建；仓库已加入 SignPath Foundation 签名工作流和 artifact configuration（见 [docs/SIGNPATH.md](https://github.com/Eloch007/WirelessBatteryTray/blob/main/docs/SIGNPATH.md)）。需要你在 SignPath 完成申请并配置 GitHub Secret/变量后，由 `.github/workflows/signpath-release.yml` 生成签名版本。签名范围内的文件是 `WirelessBatteryTray.exe`、`Install.ps1`、`Uninstall.ps1`；`安装.cmd` / `卸载.cmd` 目前不在签名清单中。在签名生效前，Smart App Control 仍可能阻止运行。
 
 ## 从源码构建
 
@@ -185,6 +185,10 @@ Windows PowerShell 5.1：`powershell -ExecutionPolicy Bypass -File .\build.ps1`�
 | `tests/DriverTests.cs` | 131 项单元测试 |
 | `tools/make_icon.py` | 生成 `assets/app.ico`（Pillow，仅开发时） |
 | `build.ps1`、`package.ps1` | 构建与打包 |
+| `.github/workflows/build.yml` | GitHub Actions CI：构建、测试并上传未签名安装包 artifact |
+| `.github/workflows/signpath-release.yml` | GitHub Actions：提交 SignPath 签名、验证签名、重新打包并在 tag 时创建 Release |
+| `.signpath/artifact-configurations/windows-authenticode.xml` | SignPath 对 EXE 与两个 PowerShell 脚本的 Authenticode 签名配置 |
+| `docs/SIGNPATH.md` | SignPath Foundation 申请、Secret/变量配置与签名发布步骤 |
 
 ### 添加新协议
 
