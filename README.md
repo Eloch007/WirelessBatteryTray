@@ -25,9 +25,9 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/Eloch007/WirelessBatteryTray/releases/latest) 下载最新 **v2.8.0** 安装包 **`无线设备电量-安装包-v2.8.0.zip`**。发布页还提供源码包和 `SHA256SUMS.txt` 校验和。
+前往 [GitHub Releases](https://github.com/Eloch007/WirelessBatteryTray/releases/latest) 下载最新 **v2.8.0** 安装包 **`WirelessBatteryTray-Setup-v2.8.0.zip`**。发布页还提供 `WirelessBatteryTray-Source-v2.8.0.zip` 源码包和 `SHA256SUMS.txt` 校验和。
 
-1. 下载并完整解压 `无线设备电量-安装包-v2.8.0.zip`。
+1. 下载并完整解压 `WirelessBatteryTray-Setup-v2.8.0.zip`。
 2. 打开解压得到的 `无线设备电量` 文件夹，双击 **`安装.cmd`**，在图形界面中确认或修改安装位置，点击「安装」。
    - 默认安装位置：`%LOCALAPPDATA%\Programs\WirelessBatteryTray`，当前用户即可写入，无需管理员权限。
    - 也可点击「浏览...」或直接填写路径，例如 `D:\Apps\WirelessBatteryTray`。

@@ -32,7 +32,7 @@ foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.pn
     Copy-Item -LiteralPath (Join-Path $root ('screenshots\' + $shot)) `
         -Destination (Join-Path $installStage ('screenshots\' + $shot)) -Force
 }
-$installZip = Join-Path $release ('无线设备电量-安装包-v' + $version + '.zip')
+$installZip = Join-Path $release ('WirelessBatteryTray-Setup-v' + $version + '.zip')
 Compress-Archive -Path (Join-Path $stageRoot 'install\*') -DestinationPath $installZip -CompressionLevel Optimal
 
 $sourceStage = Join-Path $stageRoot ('source\WirelessBatteryTray-' + $version)
@@ -57,7 +57,7 @@ foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.pn
         Copy-Item -LiteralPath $candidate -Destination (Join-Path $sourceStage 'screenshots') -Force
     }
 }
-$sourceZip = Join-Path $release ('无线设备电量-源码-v' + $version + '.zip')
+$sourceZip = Join-Path $release ('WirelessBatteryTray-Source-v' + $version + '.zip')
 Compress-Archive -Path (Join-Path $stageRoot 'source\*') -DestinationPath $sourceZip -CompressionLevel Optimal
 
 $hashLines = foreach ($zip in @($installZip, $sourceZip)) {
