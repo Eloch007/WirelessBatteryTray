@@ -9,6 +9,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace WirelessBatteryTray
@@ -39,12 +40,13 @@ namespace WirelessBatteryTray
         private const int MaxVisibleRows = 4;
         private const float CornerRadius = 27.5f;
 
-        private enum HotPart { None, Close, Refresh }
+        private enum HotPart { None, Close, Refresh, Settings }
 
         private struct LogicalLayout
         {
             public RectangleF CloseRect;
             public RectangleF RefreshRect;
+            public RectangleF SettingsRect;
             public float FooterTop;
             public float ViewportHeight;
             public float ContentHeight;
@@ -67,6 +69,7 @@ namespace WirelessBatteryTray
         private Font _percentEmptyFont;
         private Font _footerFont;
         private Font _refreshFont;
+        private Font _gearFont;
         private Font _emptyTitleFont;
         private Font _emptyBodyFont;
         private Font _emptyHintFont;
@@ -78,6 +81,7 @@ namespace WirelessBatteryTray
         private readonly ushort _classAtom;
         private readonly uint _taskbarCreatedMessage;
         private readonly int _scanIntervalMs;
+        private readonly TrayMenuWindow _trayMenu;
 
         private IntPtr _hwnd;
         private readonly Dictionary<int, Icon> _trayIcons = new Dictionary<int, Icon>();
@@ -92,6 +96,10 @@ namespace WirelessBatteryTray
         private bool _hideAnimating;
         private int _hideAnimStart;
         private const int HideAnimDurationMs = 180;
+        private float _showSlideX;
+        private float _hideSlideX;
+        private bool _fineTimerActive;
+        private readonly FrameTicker _frameTicker = new FrameTicker(TimerAnim);
         private bool _isVisible;
         private bool _scanning;
         private bool _scanQueued;
@@ -99,6 +107,8 @@ namespace WirelessBatteryTray
         private bool _lastScanManual;
         private bool _trackingMouse;
         private Bitmap _backdropBlur;
+        private Bitmap _settingsBackdropForSwitch;
+        private Bitmap _panelBackdropForReturn;
         private Bitmap _surface;
         private Graphics _surfaceGraphics;
         private Bitmap _roundedMask;
@@ -136,6 +146,7 @@ namespace WirelessBatteryTray
                 Win32.WS_POPUP, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, _hInstance, IntPtr.Zero);
             if (_hwnd == IntPtr.Zero)
                 throw new InvalidOperationException("无法创建托盘窗口（Win32 错误 " + Marshal.GetLastWin32Error() + "）。");
+            _trayMenu = new TrayMenuWindow(_hwnd, HandleTrayMenuCommand);
 
             _theme = UiTheme.Current;
             UpdateBoundsForContent(false);
@@ -213,6 +224,8 @@ namespace WirelessBatteryTray
             _percentEmptyFont = new Font(family, 24f, FontStyle.Regular, GraphicsUnit.Pixel);
             _footerFont = new Font(family, 11.5f, FontStyle.Regular, GraphicsUnit.Pixel);
             _refreshFont = new Font(family, 12.5f, FontStyle.Bold, GraphicsUnit.Pixel);
+            try { _gearFont = new Font("Segoe UI Symbol", 20f, FontStyle.Regular, GraphicsUnit.Pixel); }
+            catch { _gearFont = null; }
             _emptyTitleFont = new Font(family, 17f, FontStyle.Bold, GraphicsUnit.Pixel);
             _emptyBodyFont = new Font(family, 12f, FontStyle.Regular, GraphicsUnit.Pixel);
             _emptyHintFont = new Font(family, 11f, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -324,7 +337,8 @@ namespace WirelessBatteryTray
                         OnTimer((int)wParam.ToInt64());
                         return IntPtr.Zero;
                     case Win32.WM_SETCURSOR:
-                        if (_hot == HotPart.Close || (_hot == HotPart.Refresh && !_scanning))
+                        if (_hot == HotPart.Close || _hot == HotPart.Settings ||
+                            (_hot == HotPart.Refresh && !_scanning))
                         {
                             Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_HAND)));
                             return new IntPtr(1);
@@ -425,9 +439,30 @@ namespace WirelessBatteryTray
         private void UpdateAnimTimer()
         {
             if (_hwnd == IntPtr.Zero) return;
-            if (_isVisible && (_hideAnimating || _scanning || _showAnimating))
-                Win32.SetTimer(_hwnd, TimerAnim, (_hideAnimating || _showAnimating) ? 15u : 33u, IntPtr.Zero);
-            else { Win32.KillTimer(_hwnd, TimerAnim); _spin = 0f; }
+            bool animating = _isVisible && (_hideAnimating || _showAnimating);
+            if (animating && !_fineTimerActive)
+            {
+                try { Win32.timeBeginPeriod(1); } catch { }
+                _fineTimerActive = true;
+            }
+            else if (!animating && _fineTimerActive)
+            {
+                try { Win32.timeEndPeriod(1); } catch { }
+                _fineTimerActive = false;
+            }
+            if (animating)
+            {
+                // USER timers remain capped around 15.6 ms even after timeBeginPeriod(1);
+                // let the frame ticker post the same WM_TIMER messages at ~8 ms instead.
+                Win32.KillTimer(_hwnd, TimerAnim);
+                _frameTicker.Start(_hwnd);
+            }
+            else
+            {
+                _frameTicker.Stop();
+                if (_isVisible && _scanning) Win32.SetTimer(_hwnd, TimerAnim, 33u, IntPtr.Zero);
+                else { Win32.KillTimer(_hwnd, TimerAnim); _spin = 0f; }
+            }
         }
 
         private float ShowAnimationProgress()
@@ -437,9 +472,10 @@ namespace WirelessBatteryTray
             uint elapsed = unchecked((uint)(Environment.TickCount - _showAnimStart));
             if (elapsed >= ShowAnimDurationMs) return 1f;
             float t = elapsed / (float)ShowAnimDurationMs;
-            // Smoothstep: gentle start, soft landing. With ~60 fps and 260 ms this reads as
-            // a fade/settle instead of a quick pop.
-            return t * t * (3f - 2f * t);
+            // Ease-out cubic: reacts immediately on the first frame, then settles softly.
+            // Snappier than smoothstep while keeping the same 260 ms duration.
+            float inv = 1f - t;
+            return 1f - inv * inv * inv;
         }
 
         private float HideAnimationProgress()
@@ -478,42 +514,58 @@ namespace WirelessBatteryTray
 
         private void ShowTrayMenu()
         {
-            bool wasVisible = _isVisible;
-            if (wasVisible) HidePanel(false); // show the menu without a fading window in the way
-            Win32.POINT pt;
-            Win32.GetCursorPos(out pt);
-            IntPtr menu = Win32.CreatePopupMenu();
-            if (menu == IntPtr.Zero) return;
-            try
+            if (_exiting) return;
+            if (_isVisible) HidePanel(false); // do not leave a fading panel behind the menu
+            _hideSlideX = 0f;
+            _trayMenu.Show(BuildTrayMenuModel());
+        }
+
+        private TrayMenuModel BuildTrayMenuModel()
+        {
+            TrayMenuModel model = new TrayMenuModel();
+            foreach (BatteryDevice device in _devices) model.Devices.Add(device.Clone());
+            model.Scanning = _scanning;
+            model.StartupEnabled = StartupManager.IsEnabled();
+            model.HasUnsupportedReport = File.Exists(UnsupportedDeviceTracker.TextReportPath);
+            model.LastScanCompletedUtcTicks = _lastScanCompletedUtcTicks;
+            return model;
+        }
+
+        private void OpenSettingsFromPanel()
+        {
+            if (!_isVisible) return;
+            // Start the settings entrance while the battery panel is still fading out. The
+            // screen capture used for the glass backdrop was taken before the panel appeared,
+            // so both views crossfade over the same clean desktop backdrop.
+            Bitmap settingsBackdrop = null;
+            if (_settingsBackdropForSwitch != null)
             {
-                Win32.AppendMenuW(menu, Win32.MF_STRING, 1, wasVisible ? "关闭电量面板" : "打开电量面板");
-                Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, 0, null);
-                Win32.AppendMenuW(menu, Win32.MF_STRING | (_scanning ? Win32.MF_GRAYED : 0), 2,
-                    _scanning ? "正在刷新…" : "立即刷新");
-                Win32.AppendMenuW(menu, Win32.MF_STRING | (StartupManager.IsEnabled() ? Win32.MF_CHECKED : 0), 3,
-                    "开机自动启动");
-                bool reportExists = File.Exists(UnsupportedDeviceTracker.TextReportPath);
-                Win32.AppendMenuW(menu, Win32.MF_STRING | (reportExists ? 0 : Win32.MF_GRAYED), 5,
-                    reportExists ? "查看未覆盖设备日志" : "未覆盖设备日志（暂无）");
-                Win32.AppendMenuW(menu, Win32.MF_STRING, 7, "生成错误报告…");
-                Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, 0, null);
-                Win32.AppendMenuW(menu, Win32.MF_STRING, 6, "退出");
-                Win32.SetMenuDefaultItem(menu, 1, 0);
-                Win32.SetForegroundWindow(_hwnd);
-                int cmd = Win32.TrackPopupMenuEx(menu, Win32.TPM_RETURNCMD | Win32.TPM_RIGHTBUTTON |
-                    Win32.TPM_NONOTIFY, pt.X, pt.Y, _hwnd, IntPtr.Zero);
-                Win32.PostMessageW(_hwnd, Win32.WM_NULL, IntPtr.Zero, IntPtr.Zero);
-                if (cmd == 1) { if (!wasVisible) ShowPanel(true); }
-                else if (cmd == 2) BeginScan(true);
-                else if (cmd == 3) ToggleAutoStart();
-                else if (cmd == 5) OpenUnsupportedReport();
-                else if (cmd == 6) ExitApplication();
-                else if (cmd == 7) ExportErrorReport();
+                try { settingsBackdrop = (Bitmap)_settingsBackdropForSwitch.Clone(); } catch { }
             }
-            finally
+            ReleasePanelReturnBackdrop();
+            if (_backdropBlur != null)
             {
-                Win32.DestroyMenu(menu);
+                try { _panelBackdropForReturn = (Bitmap)_backdropBlur.Clone(); } catch { }
             }
+            _hideSlideX = -18f;
+            _trayMenu.Show(BuildTrayMenuModel(), 22f, settingsBackdrop);
+            if (_isVisible && !_hideAnimating) HidePanel();
+            _lastAutoHideTick = Environment.TickCount;
+        }
+
+        private void HandleTrayMenuCommand(TrayMenuCommand command)
+        {
+            if (command == TrayMenuCommand.OpenPanel)
+            {
+                Bitmap prepared = _panelBackdropForReturn;
+                _panelBackdropForReturn = null;
+                ShowPanel(true, -22f, prepared);
+            }
+            else if (command == TrayMenuCommand.Refresh) BeginScan(true);
+            else if (command == TrayMenuCommand.ToggleAutoStart) ToggleAutoStart();
+            else if (command == TrayMenuCommand.ViewUncoveredLog) OpenUnsupportedReport();
+            else if (command == TrayMenuCommand.GenerateErrorReport) ExportErrorReport();
+            else if (command == TrayMenuCommand.Exit) ExitApplication();
         }
 
         private void ToggleAutoStart()
@@ -761,12 +813,15 @@ namespace WirelessBatteryTray
 
         // ------------------------------------------------------------------ show / hide / layout
 
-        private void ShowPanel(bool force)
+        private void ShowPanel(bool force, float horizontalSlide = 0f, Bitmap preparedBackdrop = null)
         {
             if (!force && (uint)(Environment.TickCount - _lastAutoHideTick) < 350) return;
             // The single-instance launcher broadcasts ShowPanel four times. Once the panel is
             // already visible, extra copies must not restart the entrance animation.
             if (_isVisible) return;
+            if (_trayMenu.IsVisible) _trayMenu.Hide();
+            _showSlideX = horizontalSlide;
+            _hideSlideX = 0f;
             _theme = UiTheme.Current;
             EnsureFonts();
             ApplyWindowShape();
@@ -782,7 +837,19 @@ namespace WirelessBatteryTray
             // gives the frosted-glass backdrop its live desktop/window colour on every show.
             if (!_isVisible)
             {
-                CaptureBackdrop();
+                if (preparedBackdrop != null)
+                {
+                    ReleaseBackdrop();
+                    _backdropBlur = preparedBackdrop;
+                    preparedBackdrop = null;
+                }
+                else
+                {
+                    if (preparedBackdrop != null) preparedBackdrop.Dispose();
+                    ReleasePanelReturnBackdrop();
+                    CaptureBackdrop();
+                    CaptureSettingsBackdropForSwitch();
+                }
                 _showAnimating = true;
                 _showAnimStart = 0; // start the clock only once the window is visible
             }
@@ -845,7 +912,15 @@ namespace WirelessBatteryTray
             Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
             ReleaseRenderResources();
             UpdateAnimTimer();
-            TrimMemory();
+            _hideSlideX = 0f;
+            // During a crossfade the settings view is still animating; do not run a forced
+            // GC there or the tail of its entrance loses frames.
+            if (!_trayMenu.IsVisible)
+            {
+                ReleaseSettingsBackdropForSwitch();
+                ReleasePanelReturnBackdrop();
+                TrimMemory();
+            }
         }
 
         private void PositionForMonitor(IntPtr monitor, int width, int height)
@@ -928,6 +1003,7 @@ namespace WirelessBatteryTray
             HotPart part = HitTest(p.X, p.Y);
             _hot = part;
             if (part == HotPart.Close) { HidePanel(); return; }
+            if (part == HotPart.Settings) { OpenSettingsFromPanel(); return; }
             if (part == HotPart.Refresh && !_scanning) BeginScan(true);
         }
 
@@ -947,6 +1023,7 @@ namespace WirelessBatteryTray
             PointF p = new PointF(clientX / s, clientY / s);
             LogicalLayout layout = GetLayout();
             if (layout.CloseRect.Contains(p)) return HotPart.Close;
+            if (layout.SettingsRect.Contains(p)) return HotPart.Settings;
             if (!_scanning && layout.RefreshRect.Contains(p)) return HotPart.Refresh;
             return HotPart.None;
         }
@@ -1059,6 +1136,13 @@ namespace WirelessBatteryTray
 
         public void Dispose()
         {
+            try { _trayMenu.Dispose(); } catch { }
+            try { _frameTicker.Dispose(); } catch { }
+            if (_fineTimerActive)
+            {
+                try { Win32.timeEndPeriod(1); } catch { }
+                _fineTimerActive = false;
+            }
             try { if (!_exiting && _hwnd != IntPtr.Zero) { RemoveTrayIcon(); Win32.DestroyWindow(_hwnd); } } catch { }
             _hwnd = IntPtr.Zero;
             try
@@ -1069,6 +1153,8 @@ namespace WirelessBatteryTray
             catch { }
             try { _lifetimeCts.Dispose(); } catch { }
             ReleaseRenderResources();
+            ReleaseSettingsBackdropForSwitch();
+            ReleasePanelReturnBackdrop();
             DisposeFonts();
             if (_classAtom != 0) { try { Win32.UnregisterClassW(WindowClassName, _hInstance); } catch { } }
         }
@@ -1076,7 +1162,7 @@ namespace WirelessBatteryTray
         private void DisposeFonts()
         {
             Font[] fonts = { _titleFont, _headerSubFont, _nameFont, _statusFont, _percentFont, _percentFullFont, _percentEmptyFont,
-                _footerFont, _refreshFont, _emptyTitleFont, _emptyBodyFont, _emptyHintFont };
+                _footerFont, _refreshFont, _gearFont, _emptyTitleFont, _emptyBodyFont, _emptyHintFont };
             foreach (Font f in fonts) { if (f != null) try { f.Dispose(); } catch { } }
             StringFormat[] formats = { _left, _center, _right };
             foreach (StringFormat f in formats) { if (f != null) try { f.Dispose(); } catch { } }
@@ -1104,7 +1190,7 @@ namespace WirelessBatteryTray
                 {
                     using (Graphics g = Graphics.FromImage(raw))
                         g.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(w, h));
-                    int radius = Math.Max(6, (int)Math.Round(16f * DpiScale));
+                    int radius = Math.Max(6, (int)Math.Round(36f * DpiScale));
                     _backdropBlur = BlurBackdrop(raw, radius);
                 }
             }
@@ -1122,6 +1208,48 @@ namespace WirelessBatteryTray
             if (old != null) { try { old.Dispose(); } catch { } }
         }
 
+        /// <summary>
+        /// Pre-capture the settings view's glass backdrop while the panel is still hidden.
+        /// Capturing later (after the panel becomes visible) would include the panel itself
+        /// in Graphics.CopyFromScreen and leave a ghost of the previous view after a switch.
+        /// </summary>
+        private void CaptureSettingsBackdropForSwitch()
+        {
+            ReleaseSettingsBackdropForSwitch();
+            try
+            {
+                Size size = TrayMenuWindow.GetMenuPixelSize(_devices.Count, DpiScale);
+                int x = _panelLeft + _winWidth - size.Width;
+                int y = _panelTop + _winHeight - size.Height;
+                using (Bitmap raw = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(raw))
+                        g.CopyFromScreen(x, y, 0, 0, size);
+                    int radius = Math.Max(6, (int)Math.Round(36f * DpiScale));
+                    _settingsBackdropForSwitch = BlurBackdrop(raw, radius);
+                }
+            }
+            catch (Exception ex)
+            {
+                ReleaseSettingsBackdropForSwitch();
+                Logger.Info("无法预捕获设置界面背景，使用现场捕获回退：" + ex.Message);
+            }
+        }
+
+        private void ReleaseSettingsBackdropForSwitch()
+        {
+            Bitmap old = _settingsBackdropForSwitch;
+            _settingsBackdropForSwitch = null;
+            if (old != null) { try { old.Dispose(); } catch { } }
+        }
+
+        private void ReleasePanelReturnBackdrop()
+        {
+            Bitmap old = _panelBackdropForReturn;
+            _panelBackdropForReturn = null;
+            if (old != null) { try { old.Dispose(); } catch { } }
+        }
+
         private static Bitmap BlurBackdrop(Bitmap source, int radius)
         {
             int w = source.Width, h = source.Height, count = w * h;
@@ -1132,7 +1260,7 @@ namespace WirelessBatteryTray
             finally { source.UnlockBits(data); }
 
             int[] temp = new int[count];
-            for (int pass = 0; pass < 3; pass++)
+            for (int pass = 0; pass < 5; pass++)
             {
                 BlurHorizontal(pixels, temp, w, h, radius);
                 BlurVertical(temp, pixels, w, h, radius);
@@ -1149,7 +1277,7 @@ namespace WirelessBatteryTray
         private static void BlurHorizontal(int[] src, int[] dst, int w, int h, int r)
         {
             int window = r * 2 + 1;
-            for (int y = 0; y < h; y++)
+            Parallel.For(0, h, y =>
             {
                 int row = y * w, sa = 0, sr = 0, sg = 0, sb = 0;
                 for (int k = -r; k <= r; k++)
@@ -1169,13 +1297,13 @@ namespace WirelessBatteryTray
                     sg += ((incoming >> 8) & 255) - ((outgoing >> 8) & 255);
                     sb += (incoming & 255) - (outgoing & 255);
                 }
-            }
+            });
         }
 
         private static void BlurVertical(int[] src, int[] dst, int w, int h, int r)
         {
             int window = r * 2 + 1;
-            for (int x = 0; x < w; x++)
+            Parallel.For(0, w, x =>
             {
                 int sa = 0, sr = 0, sg = 0, sb = 0;
                 for (int k = -r; k <= r; k++)
@@ -1196,7 +1324,7 @@ namespace WirelessBatteryTray
                     sg += ((incoming >> 8) & 255) - ((outgoing >> 8) & 255);
                     sb += (incoming & 255) - (outgoing & 255);
                 }
-            }
+            });
         }
 
         private void EnsureSurface()
@@ -1297,24 +1425,28 @@ namespace WirelessBatteryTray
                 oldBitmap = Win32.SelectObject(memoryDc, hBitmap);
                 float opacityFactor;
                 float slide;
+                float slideX = 0f;
                 if (_hideAnimating)
                 {
                     float hiding = HideAnimationProgress();
                     opacityFactor = 1f - hiding;
-                    slide = hiding * 5f * DpiScale;
+                    if (_hideSlideX != 0f) slideX = hiding * _hideSlideX * DpiScale;
+                    slide = _hideSlideX != 0f ? 0f : hiding * 5f * DpiScale;
                 }
                 else
                 {
                     float shown = ShowAnimationProgress();
                     opacityFactor = shown;
-                    slide = (1f - shown) * 7f * DpiScale;
+                    if (_showSlideX != 0f) slideX = (1f - shown) * _showSlideX * DpiScale;
+                    slide = _showSlideX != 0f ? 0f : (1f - shown) * 7f * DpiScale;
                 }
                 byte opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255f * opacityFactor)));
                 int slideY = (int)Math.Round(slide);
                 // Always anchor to the stored final position. UpdateLayeredWindow's pptDst
                 // really moves the window; deriving each frame from GetWindowRect would
                 // accumulate the downward slide and leave the panel over the taskbar.
-                Win32.POINT destination = new Win32.POINT { X = _panelLeft, Y = _panelTop + slideY };
+                int slideXpx = (int)Math.Round(slideX);
+                Win32.POINT destination = new Win32.POINT { X = _panelLeft + slideXpx, Y = _panelTop + slideY };
                 Win32.POINT sourcePoint = new Win32.POINT();
                 Win32.SIZE size = new Win32.SIZE { cx = _surface.Width, cy = _surface.Height };
                 Win32.BLENDFUNCTION blend = new Win32.BLENDFUNCTION
@@ -1389,6 +1521,7 @@ namespace WirelessBatteryTray
         {
             LogicalLayout l = new LogicalLayout();
             l.CloseRect = new RectangleF(LogicalWidth - Pad - 28f, 15f, 28f, 28f);
+            l.SettingsRect = new RectangleF(LogicalWidth - Pad - 28f - 8f - 28f, 15f, 28f, 28f);
             float listHeight;
             if (_devices.Count == 0)
             {
@@ -1440,20 +1573,19 @@ namespace WirelessBatteryTray
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.ScaleTransform(s, s);
             LogicalLayout layout = GetLayout();
             float logicalHeight = layout.FooterTop + FooterButtonHeight + BottomPad;
             if (glass)
             {
                 // Let the blurred wallpaper show through a milky, mostly transparent tint.
-                int tintAlpha = _theme.IsDark ? 156 : 92;
+                int tintAlpha = _theme.IsDark ? 126 : 58;
                 using (SolidBrush tint = new SolidBrush(Color.FromArgb(tintAlpha,
                     _theme.WindowBg.R, _theme.WindowBg.G, _theme.WindowBg.B)))
                     g.FillRectangle(tint, 0f, 0f, LogicalWidth, logicalHeight);
-                Color border = _theme.IsDark ? Color.FromArgb(85, 255, 255, 255) : Color.FromArgb(220, 255, 255, 255);
-                GraphicsUtil.DrawRounded(g, border, 1f,
-                    new RectangleF(0.5f, 0.5f, LogicalWidth - 1f, logicalHeight - 1f), CornerRadius - 0.5f);
+                GraphicsUtil.DrawGlassEdge(g,
+                    new RectangleF(0.5f, 0.5f, LogicalWidth - 1f, logicalHeight - 1f), CornerRadius - 0.5f, _theme.IsDark);
             }
             else
             {
@@ -1492,10 +1624,17 @@ namespace WirelessBatteryTray
         private void DrawHeader(Graphics g, LogicalLayout layout)
         {
             VectorIcons.DrawAppGlyph(g, new RectangleF(Pad, 17f, 38f, 38f), false);
+            float headerRight = layout.SettingsRect.X - 8f;
             DrawText(g, "无线设备电量", _titleFont, _theme.TextPrimary,
-                new RectangleF(70f, 12f, LogicalWidth - 70f - 62f, 28f), _left);
+                new RectangleF(70f, 12f, headerRight - 70f, 28f), _left);
             DrawText(g, HeaderSubtitle(), _headerSubFont, _theme.TextSecondary,
-                new RectangleF(70f, 39f, LogicalWidth - 70f - 62f, 19f), _left);
+                new RectangleF(70f, 39f, headerRight - 70f, 19f), _left);
+            if (_hot == HotPart.Settings) GraphicsUtil.FillRounded(g, _theme.HoverBg, layout.SettingsRect, 9f);
+            Color gearColor = _hot == HotPart.Settings ? _theme.TextPrimary : _theme.TextSecondary;
+            if (_gearFont != null)
+                DrawText(g, "⚙", _gearFont, gearColor, layout.SettingsRect, _center);
+            else
+                VectorIcons.DrawGear(g, layout.SettingsRect, gearColor, 1.8f);
             if (_hot == HotPart.Close) GraphicsUtil.FillRounded(g, _theme.HoverBg, layout.CloseRect, 9f);
             VectorIcons.DrawClose(g, layout.CloseRect,
                 _hot == HotPart.Close ? _theme.TextPrimary : _theme.TextSecondary, 1.8f);

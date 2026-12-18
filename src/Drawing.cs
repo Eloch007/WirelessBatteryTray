@@ -72,7 +72,7 @@ namespace WirelessBatteryTray
             t.CardBg = Color.White;
             t.CardBorder = Color.FromArgb(226, 233, 243);
             t.TextPrimary = Color.FromArgb(23, 32, 51);
-            t.TextSecondary = Color.FromArgb(93, 107, 131);
+            t.TextSecondary = Color.FromArgb(79, 95, 119);
             t.TextMuted = Color.FromArgb(137, 150, 170);
             t.Divider = Color.FromArgb(226, 233, 243);
             t.Accent = Color.FromArgb(47, 109, 246);
@@ -196,6 +196,23 @@ namespace WirelessBatteryTray
         {
             using (GraphicsPath path = RoundedRect(rect, radius))
             using (Pen pen = new Pen(color, width))
+            {
+                g.DrawPath(pen, path);
+            }
+        }
+
+        /// <summary>
+        /// A soft glass edge: brighter at the top, fading almost completely around the sides
+        /// and bottom. Avoids the hard 1px outline that makes the rounded corners look drawn.
+        /// </summary>
+        public static void DrawGlassEdge(Graphics g, RectangleF rect, float radius, bool dark)
+        {
+            Color top = dark ? Color.FromArgb(70, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255);
+            Color bottom = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(24, 255, 255, 255);
+            using (GraphicsPath path = RoundedRect(rect, radius))
+            using (LinearGradientBrush brush = new LinearGradientBrush(
+                new PointF(rect.Left, rect.Top), new PointF(rect.Left, rect.Bottom), top, bottom))
+            using (Pen pen = new Pen(brush, 1f))
             {
                 g.DrawPath(pen, path);
             }
@@ -405,6 +422,39 @@ namespace WirelessBatteryTray
                 pen.EndCap = LineCap.Round;
                 g.DrawLine(pen, rect.Left + inset, rect.Top + inset, rect.Right - inset, rect.Bottom - inset);
                 g.DrawLine(pen, rect.Right - inset, rect.Top + inset, rect.Left + inset, rect.Bottom - inset);
+            }
+        }
+
+        public static void DrawGear(Graphics g, RectangleF rect, Color color, float thickness)
+        {
+            GraphicsState state = g.Save();
+            try
+            {
+                float unit = rect.Width / 26f;
+                g.TranslateTransform(rect.X + rect.Width / 2f, rect.Y + rect.Height / 2f);
+                g.ScaleTransform(unit, unit);
+                using (Pen pen = new Pen(color, thickness / unit))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        GraphicsState tooth = g.Save();
+                        try
+                        {
+                            g.RotateTransform(i * 45f);
+                            g.DrawLine(pen, 0f, -7.7f, 0f, -10.4f);
+                        }
+                        finally { g.Restore(tooth); }
+                    }
+                    g.DrawEllipse(pen, -6.2f, -6.2f, 12.4f, 12.4f);
+                }
+                using (SolidBrush hole = new SolidBrush(color))
+                    g.FillEllipse(hole, -1.8f, -1.8f, 3.6f, 3.6f);
+            }
+            finally
+            {
+                g.Restore(state);
             }
         }
     }

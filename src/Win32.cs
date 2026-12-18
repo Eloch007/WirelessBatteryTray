@@ -42,6 +42,7 @@ namespace WirelessBatteryTray
         public const uint WS_VISIBLE = 0x10000000;
         public const uint WS_EX_TOPMOST = 0x00000008;
         public const uint WS_EX_LAYERED = 0x00080000;
+        public const uint WS_EX_TOOLWINDOW = 0x00000080;
         public const uint CS_HREDRAW = 0x0002;
         public const uint CS_VREDRAW = 0x0001;
         public const uint CS_DROPSHADOW = 0x00020000;
@@ -76,7 +77,11 @@ namespace WirelessBatteryTray
         public const int IDC_ARROW = 32512;
         public const int IDC_HAND = 32649;
         public const int VK_ESCAPE = 0x1B;
+        public const int VK_RETURN = 0x0D;
+        public const int VK_SPACE = 0x20;
         public const int VK_F5 = 0x74;
+        public const int VK_UP = 0x26;
+        public const int VK_DOWN = 0x28;
 
         public const uint DWM_WINDOW_CORNER_PREFERENCE = 33;
         public const int DWMWCP_DONOTROUND = 1;
@@ -304,6 +309,10 @@ namespace WirelessBatteryTray
             IntPtr maximumWorkingSetSize);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr GetModuleHandleW(string moduleName);
+        [DllImport("winmm.dll")]
+        public static extern uint timeBeginPeriod(uint period);
+        [DllImport("winmm.dll")]
+        public static extern uint timeEndPeriod(uint period);
 
         public static NOTIFYICONDATA NewNotifyIconData()
         {

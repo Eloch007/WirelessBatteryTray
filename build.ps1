@@ -91,7 +91,7 @@ foreach ($name in @('安装.cmd', '卸载.cmd', 'README.md', 'LICENSE', 'LICENSE
 }
 $distShots = Join-Path $dist 'screenshots'
 New-Item -ItemType Directory -Force -Path $distShots | Out-Null
-foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'setup-wizard.png')) {
+foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'tray-menu.png', 'setup-wizard.png')) {
     $candidate = Join-Path $root ('screenshots\' + $shot)
     if (Test-Path -LiteralPath $candidate) {
         Copy-Item -LiteralPath $candidate -Destination (Join-Path $distShots $shot) -Force

@@ -52,7 +52,7 @@ function Get-Sha256Hex([string]$path) {
 
 $appName = '无线设备电量'
 $exeName = 'WirelessBatteryTray.exe'
-$version = '2.6.1'
+$version = '2.7.1'
 $sourceDir = $PSScriptRoot
 $sourceExe = Join-Path $sourceDir $exeName
 $sourceConfig = $sourceExe + '.config'
@@ -185,7 +185,7 @@ try {
     if (Test-Path -LiteralPath $sourceShots) {
         $stagedShots = Join-Path $stageDir 'screenshots'
         New-Item -ItemType Directory -Force -Path $stagedShots | Out-Null
-        foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'setup-wizard.png')) {
+        foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'tray-menu.png', 'setup-wizard.png')) {
             $candidate = Join-Path $sourceShots $shot
             if (Test-Path -LiteralPath $candidate) {
                 Copy-Item -LiteralPath $candidate -Destination (Join-Path $stagedShots $shot) -Force

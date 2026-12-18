@@ -4,7 +4,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '2.6.1'
+$version = '2.7.1'
 $release = Join-Path $root 'release'
 $stageRoot = Join-Path $root 'build\_package'
 
@@ -28,7 +28,7 @@ foreach ($name in @('WirelessBatteryTray.exe', 'WirelessBatteryTray.exe.config',
     Copy-Item -LiteralPath $source -Destination (Join-Path $installStage $name) -Force
 }
 Copy-Item -LiteralPath (Join-Path $root 'assets\app.png') -Destination (Join-Path $installStage 'assets\app.png') -Force
-foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'setup-wizard.png')) {
+foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'tray-menu.png', 'setup-wizard.png')) {
     Copy-Item -LiteralPath (Join-Path $root ('screenshots\' + $shot)) `
         -Destination (Join-Path $installStage ('screenshots\' + $shot)) -Force
 }
@@ -51,7 +51,7 @@ Copy-Item -LiteralPath (Join-Path $root 'tools\make_icon.py') -Destination (Join
 foreach ($name in @('app.ico', 'app.png')) {
     Copy-Item -LiteralPath (Join-Path $root ('assets\' + $name)) -Destination (Join-Path $sourceStage 'assets') -Force
 }
-foreach ($shot in @('preview-live.png', 'preview-many.png', 'tray-icons-preview.png', 'tray-actual.png', 'tray-device-icons.png', 'setup-wizard.png')) {
+foreach ($shot in @('preview-live.png', 'tray-actual.png', 'tray-device-icons.png', 'tray-menu.png', 'setup-wizard.png')) {
     $candidate = Join-Path $root ('screenshots\' + $shot)
     if (Test-Path -LiteralPath $candidate) {
         Copy-Item -LiteralPath $candidate -Destination (Join-Path $sourceStage 'screenshots') -Force
