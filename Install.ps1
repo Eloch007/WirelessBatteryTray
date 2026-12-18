@@ -52,7 +52,7 @@ function Get-Sha256Hex([string]$path) {
 
 $appName = '无线设备电量'
 $exeName = 'WirelessBatteryTray.exe'
-$version = '2.6.0'
+$version = '2.6.1'
 $sourceDir = $PSScriptRoot
 $sourceExe = Join-Path $sourceDir $exeName
 $sourceConfig = $sourceExe + '.config'

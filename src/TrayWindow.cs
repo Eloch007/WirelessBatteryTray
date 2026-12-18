@@ -89,6 +89,9 @@ namespace WirelessBatteryTray
         private bool _showAnimating;
         private int _showAnimStart;
         private const int ShowAnimDurationMs = 260;
+        private bool _hideAnimating;
+        private int _hideAnimStart;
+        private const int HideAnimDurationMs = 180;
         private bool _isVisible;
         private bool _scanning;
         private bool _scanQueued;
@@ -384,7 +387,12 @@ namespace WirelessBatteryTray
             }
             else if (id == TimerAnim.ToInt32())
             {
-                if (_isVisible && (_scanning || _showAnimating))
+                if (_isVisible && _hideAnimating)
+                {
+                    if (HideAnimationProgress() >= 1f) { FinishHide(); return; }
+                    PushLayeredSurface();
+                }
+                else if (_isVisible && (_scanning || _showAnimating))
                 {
                     bool wasAnimating = _showAnimating;
                     if (_scanning) _spin = (_spin + 15f) % 360f;
@@ -417,8 +425,8 @@ namespace WirelessBatteryTray
         private void UpdateAnimTimer()
         {
             if (_hwnd == IntPtr.Zero) return;
-            if (_isVisible && (_scanning || _showAnimating))
-                Win32.SetTimer(_hwnd, TimerAnim, _showAnimating ? 15u : 33u, IntPtr.Zero);
+            if (_isVisible && (_hideAnimating || _scanning || _showAnimating))
+                Win32.SetTimer(_hwnd, TimerAnim, (_hideAnimating || _showAnimating) ? 15u : 33u, IntPtr.Zero);
             else { Win32.KillTimer(_hwnd, TimerAnim); _spin = 0f; }
         }
 
@@ -434,9 +442,19 @@ namespace WirelessBatteryTray
             return t * t * (3f - 2f * t);
         }
 
+        private float HideAnimationProgress()
+        {
+            if (!_hideAnimating) return 0f;
+            uint elapsed = unchecked((uint)(Environment.TickCount - _hideAnimStart));
+            if (elapsed >= HideAnimDurationMs) return 1f;
+            float t = elapsed / (float)HideAnimDurationMs;
+            // Ease-in for dismissal: starts gently and accelerates into the fade-out.
+            return t * t;
+        }
+
         private void Invalidate()
         {
-            if (_hwnd != IntPtr.Zero && _isVisible) RedrawLayered();
+            if (_hwnd != IntPtr.Zero && _isVisible && !_hideAnimating) RedrawLayered();
         }
 
         // ------------------------------------------------------------------ tray icon + menu
@@ -461,7 +479,7 @@ namespace WirelessBatteryTray
         private void ShowTrayMenu()
         {
             bool wasVisible = _isVisible;
-            if (wasVisible) HidePanel();
+            if (wasVisible) HidePanel(false); // show the menu without a fading window in the way
             Win32.POINT pt;
             Win32.GetCursorPos(out pt);
             IntPtr menu = Win32.CreatePopupMenu();
@@ -791,9 +809,38 @@ namespace WirelessBatteryTray
 
         private void HidePanel()
         {
+            HidePanel(true);
+        }
+
+        private void HidePanel(bool animate)
+        {
             if (!_isVisible) return;
+            if (_hideAnimating)
+            {
+                if (animate) return;
+                FinishHide();
+                return;
+            }
+            _hot = HotPart.None;
+            // A normal close fades out and slides a few pixels down. If the user closes during
+            // the entrance animation, or there is no rendered surface yet, finish immediately.
+            if (animate && _surface != null && !_showAnimating)
+            {
+                _hideAnimating = true;
+                _hideAnimStart = Environment.TickCount;
+                UpdateAnimTimer();
+                PushLayeredSurface();
+                return;
+            }
+            FinishHide();
+        }
+
+        private void FinishHide()
+        {
+            if (!_isVisible && !_hideAnimating) return;
             _isVisible = false;
             _showAnimating = false;
+            _hideAnimating = false;
             _hot = HotPart.None;
             Win32.ShowWindow(_hwnd, Win32.SW_HIDE);
             ReleaseRenderResources();
@@ -859,6 +906,7 @@ namespace WirelessBatteryTray
 
         private void OnMouseMove(IntPtr lParam)
         {
+            if (_hideAnimating) return;
             if (!_trackingMouse)
             {
                 Win32.TRACKMOUSEEVENT t = new Win32.TRACKMOUSEEVENT();
@@ -875,6 +923,7 @@ namespace WirelessBatteryTray
 
         private void OnMouseClick(IntPtr lParam)
         {
+            if (_hideAnimating) return;
             Point p = PointFromLParam(lParam);
             HotPart part = HitTest(p.X, p.Y);
             _hot = part;
@@ -884,6 +933,7 @@ namespace WirelessBatteryTray
 
         private void OnMouseWheel(IntPtr wParam)
         {
+            if (_hideAnimating) return;
             int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
             LogicalLayout layout = GetLayout();
             if (!layout.Overflow) return;
@@ -1245,9 +1295,22 @@ namespace WirelessBatteryTray
                     _layeredBitmap = _surface.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
                 hBitmap = _layeredBitmap;
                 oldBitmap = Win32.SelectObject(memoryDc, hBitmap);
-                float progress = ShowAnimationProgress();
-                byte opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255f * progress)));
-                int slideY = (int)Math.Round((1f - progress) * 7f * DpiScale);
+                float opacityFactor;
+                float slide;
+                if (_hideAnimating)
+                {
+                    float hiding = HideAnimationProgress();
+                    opacityFactor = 1f - hiding;
+                    slide = hiding * 5f * DpiScale;
+                }
+                else
+                {
+                    float shown = ShowAnimationProgress();
+                    opacityFactor = shown;
+                    slide = (1f - shown) * 7f * DpiScale;
+                }
+                byte opacity = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255f * opacityFactor)));
+                int slideY = (int)Math.Round(slide);
                 // Always anchor to the stored final position. UpdateLayeredWindow's pptDst
                 // really moves the window; deriving each frame from GetWindowRect would
                 // accumulate the downward slide and leave the panel over the taskbar.
