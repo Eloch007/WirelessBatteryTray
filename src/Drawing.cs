@@ -218,10 +218,6 @@ namespace WirelessBatteryTray
             }
         }
 
-        public static void DrawPill(Graphics g, Color color, RectangleF rect)
-        {
-            FillRounded(g, color, rect, rect.Height / 2f);
-        }
     }
 
     /// <summary>All icons are drawn as vectors so they stay crisp at every DPI and need no image assets.</summary>

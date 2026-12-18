@@ -4,7 +4,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '2.7.1'
+$version = '2.8.0'
 $release = Join-Path $root 'release'
 $stageRoot = Join-Path $root 'build\_package'
 

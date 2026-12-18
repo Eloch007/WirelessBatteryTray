@@ -80,11 +80,6 @@ namespace WirelessBatteryTray
             return (int)l;
         }
 
-        public static bool Has(Dictionary<string, object> obj, string key)
-        {
-            return obj != null && obj.ContainsKey(key);
-        }
-
         private sealed class Parser
         {
             private readonly string _s;

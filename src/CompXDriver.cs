@@ -26,11 +26,6 @@ namespace WirelessBatteryTray
         internal const byte CmdStatus = 0x03;
         internal const byte CmdPower = 0x04;
 
-        internal static bool IsSupportedProduct(ushort vid, ushort pid)
-        {
-            return CompXProducts.IsKnown(vid, pid);
-        }
-
         internal static bool MatchesCollection(HidCollectionInfo c)
         {
             return CompXProducts.IsKnown(c.VendorId, c.ProductId) && c.UsagePage >= 0xFF00 &&

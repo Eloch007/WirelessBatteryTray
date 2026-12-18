@@ -1,4 +1,4 @@
-# 无线设备电量（WirelessBatteryTray）v2.7.1
+# 无线设备电量（WirelessBatteryTray）v2.8.0
 
 一个轻量、离线的 Windows 任务栏小工具：自动识别通过 2.4G USB 接收器连接的无线鼠标、键盘、手柄等设备，并为每台设备显示一个环形电量图标。单击图标即可打开电量面板。
 
@@ -25,13 +25,17 @@
 
 ## 下载与安装
 
-1. 从 [GitHub Releases](https://github.com/Eloch007/WirelessBatteryTray/releases/latest) 下载最新安装包并完整解压。
-2. 双击 **`安装.cmd`**，在图形界面中确认或修改安装位置，点击「安装」。
+前往 [GitHub Releases](https://github.com/Eloch007/WirelessBatteryTray/releases/latest) 下载最新 **v2.8.0** 安装包 **`无线设备电量-安装包-v2.8.0.zip`**。发布页还提供源码包和 `SHA256SUMS.txt` 校验和。
+
+1. 下载并完整解压 `无线设备电量-安装包-v2.8.0.zip`。
+2. 打开解压得到的 `无线设备电量` 文件夹，双击 **`安装.cmd`**，在图形界面中确认或修改安装位置，点击「安装」。
    - 默认安装位置：`%LOCALAPPDATA%\Programs\WirelessBatteryTray`，当前用户即可写入，无需管理员权限。
    - 也可点击「浏览...」或直接填写路径，例如 `D:\Apps\WirelessBatteryTray`。
    - 安装器只会替换空文件夹或旧版安装目录，不会覆盖无关的非空文件夹。
    - 可勾选「安装完成后启动程序」和「随 Windows 自动启动」。
 3. Windows 11 若把新图标收进任务栏右下角的 `^`，请在 **设置 → 个性化 → 任务栏 → 其他系统托盘图标** 中启用「无线设备电量」，或直接从 `^` 面板把图标拖到任务栏。
+
+也可以从 [Build and test 工作流](https://github.com/Eloch007/WirelessBatteryTray/actions/workflows/build.yml) 最新成功运行的底部 **Artifacts** 下载 `wireless-battery-tray-unsigned`（开发构建，未签名）；该产物包含同样的安装包 zip。
 
 **升级旧版本**：直接运行新版 `安装.cmd` 即可。安装器会关闭旧进程、替换旧安装目录，并保留 `%LOCALAPPDATA%\WirelessBatteryTray` 中的设置、设备缓存和日志。
 
@@ -100,6 +104,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 `
 - 未签名构建可能被 Smart App Control 或 SmartScreen 拦截。
 
 ## 更新记录
+
+### v2.8.0
+
+- 精简可执行文件和源码：把两个界面重复的背景模糊、圆角 alpha 蒙版、文本布局和字体选择逻辑合并为共享实现。
+- 删除未使用的旧 Win32 原生菜单 API、常量和辅助函数，并清理不再需要的 `using`。
+- 本机构建对比：`WirelessBatteryTray.exe` 从 189,440 字节降到 185,344 字节（约 2.2%）。
+- 发布 v2.8.0 的 GitHub Release，附安装包、源码包、`SHA256SUMS.txt` 和安装教程；README 的下载入口同步切换到 `Releases/latest`。
+- SignPath 签名工作流增加配置门槛：未配置签名变量时自动跳过，普通版本 tag 仍可正常发布未签名 Release。
+- 只做体积与代码结构整理；界面、设备支持、安装与使用方式均不变。
 
 ### v2.7 更新合集（v2.7.0 → v2.7.1）
 

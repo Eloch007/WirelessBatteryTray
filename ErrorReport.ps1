@@ -34,7 +34,7 @@ function Write-WirelessErrorReport {
         [void]$sb.AppendLine('WirelessBatteryTray error report')
         [void]$sb.AppendLine('time: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
         [void]$sb.AppendLine('context: ' + $Context)
-        [void]$sb.AppendLine('app version: 2.7.1')
+[void]$sb.AppendLine('app version: 2.8.0')
         [void]$sb.AppendLine('OS: ' + [Environment]::OSVersion.VersionString)
         [void]$sb.AppendLine('PowerShell: ' + $PSVersionTable.PSVersion.ToString())
         [void]$sb.AppendLine('user: ' + [Environment]::UserName)

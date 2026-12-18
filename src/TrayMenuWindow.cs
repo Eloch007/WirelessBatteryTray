@@ -5,7 +5,6 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 
 namespace WirelessBatteryTray
 {
@@ -168,7 +167,7 @@ namespace WirelessBatteryTray
 
         private void InitFonts()
         {
-            _fontFamily = PickFontFamily();
+            _fontFamily = UiText.PickFontFamily();
             _titleFont = new Font(_fontFamily, 17.5f, FontStyle.Bold, GraphicsUnit.Pixel);
             _subFont = new Font(_fontFamily, 10.8f, FontStyle.Regular, GraphicsUnit.Pixel);
             _nameFont = new Font(_fontFamily, 12.7f, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -177,35 +176,9 @@ namespace WirelessBatteryTray
             _itemFont = new Font(_fontFamily, 13.2f, FontStyle.Regular, GraphicsUnit.Pixel);
             _smallFont = new Font(_fontFamily, 9.3f, FontStyle.Regular, GraphicsUnit.Pixel);
             _badgeFont = new Font(_fontFamily, 9.1f, FontStyle.Regular, GraphicsUnit.Pixel);
-            _left = MakeFormat(StringAlignment.Near);
-            _center = MakeFormat(StringAlignment.Center);
-            _right = MakeFormat(StringAlignment.Far);
-        }
-
-        private static StringFormat MakeFormat(StringAlignment alignment)
-        {
-            StringFormat f = new StringFormat(StringFormatFlags.NoWrap);
-            f.Alignment = alignment;
-            f.LineAlignment = StringAlignment.Center;
-            f.Trimming = StringTrimming.EllipsisCharacter;
-            return f;
-        }
-
-        private static string PickFontFamily()
-        {
-            string[] candidates = { "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI" };
-            foreach (string candidate in candidates)
-            {
-                try
-                {
-                    using (Font f = new Font(candidate, 12f, FontStyle.Regular, GraphicsUnit.Pixel))
-                    {
-                        if (string.Equals(f.Name, candidate, StringComparison.OrdinalIgnoreCase)) return candidate;
-                    }
-                }
-                catch { }
-            }
-            return "Segoe UI";
+            _left = UiText.MakeFormat(StringAlignment.Near);
+            _center = UiText.MakeFormat(StringAlignment.Center);
+            _right = UiText.MakeFormat(StringAlignment.Far);
         }
 
         private float DpiScale
@@ -626,17 +599,6 @@ namespace WirelessBatteryTray
 
         // ------------------------------------------------------------------ rendering
 
-        private static Color WithAlpha(Color color, int alpha)
-        {
-            return Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), color.R, color.G, color.B);
-        }
-
-        private void DrawText(Graphics g, string text, Font font, Color color, RectangleF rect, StringFormat format)
-        {
-            using (SolidBrush brush = new SolidBrush(color))
-                g.DrawString(text, font, brush, rect, format);
-        }
-
         private string HeaderSubtitle()
         {
             if (_model.Scanning)
@@ -691,7 +653,7 @@ namespace WirelessBatteryTray
                 // Same glass tint as the battery panel (TrayWindow.Render): the settings
                 // view must not turn opaque after the blur, or the two views look mismatched.
                 int tintAlpha = _theme.IsDark ? 126 : 58;
-                using (SolidBrush tint = new SolidBrush(WithAlpha(_theme.WindowBg, tintAlpha)))
+                using (SolidBrush tint = new SolidBrush(GraphicsUtil.WithAlpha(_theme.WindowBg, tintAlpha)))
                     g.FillRectangle(tint, 0f, 0f, MenuWidth, height);
             }
             if (glass)
@@ -711,19 +673,19 @@ namespace WirelessBatteryTray
         private void DrawHeader(Graphics g)
         {
             VectorIcons.DrawAppGlyph(g, new RectangleF(16f, 14f, 42f, 42f), false);
-            DrawText(g, "无线设备电量", _titleFont, _theme.TextPrimary,
+            UiText.DrawText(g, "无线设备电量", _titleFont, _theme.TextPrimary,
                 new RectangleF(67f, 11f, MenuWidth - 67f - 14f, 27f), _left);
             Color dot = _model.Scanning ? _theme.Accent : (_model.Devices.Count > 0 ? _theme.Success : _theme.TextMuted);
             using (SolidBrush dotBrush = new SolidBrush(dot))
                 g.FillEllipse(dotBrush, 67f, 39.6f, 5.6f, 5.6f);
-            DrawText(g, HeaderSubtitle(), _subFont, _theme.TextSecondary,
+            UiText.DrawText(g, HeaderSubtitle(), _subFont, _theme.TextSecondary,
                 new RectangleF(78f, 32f, MenuWidth - 78f - 12f, 20f), _left);
         }
 
         private void DrawSummary(Graphics g)
         {
             RectangleF card = new RectangleF(14f, SummaryTop, 344f, _layout.SummaryHeight);
-            GraphicsUtil.FillRounded(g, WithAlpha(_theme.CardBg, _theme.IsDark ? 100 : 140), card, 14f);
+            GraphicsUtil.FillRounded(g, GraphicsUtil.WithAlpha(_theme.CardBg, _theme.IsDark ? 100 : 140), card, 14f);
             GraphicsUtil.DrawRounded(g,
                 _theme.IsDark ? Color.FromArgb(70, 255, 255, 255) : Color.FromArgb(195, 255, 255, 255),
                 1.1f, card, 14f);
@@ -731,7 +693,7 @@ namespace WirelessBatteryTray
             if (_model.Devices.Count == 0)
             {
                 string message = _model.Scanning ? "正在读取 2.4G 设备电量…" : "等待 2.4G 无线设备";
-                DrawText(g, message, _itemFont, _theme.TextSecondary,
+                UiText.DrawText(g, message, _itemFont, _theme.TextSecondary,
                     new RectangleF(28f, SummaryTop, 316f, _layout.SummaryHeight), _center);
                 return;
             }
@@ -746,10 +708,10 @@ namespace WirelessBatteryTray
                     new RectangleF(15f, cy - 12f, 24f, 24f), 7f);
                 VectorIcons.DrawDeviceIcon(g, new RectangleF(19f, cy - 8f, 16f, 16f), d.Kind,
                     _theme.KindColor(d.Kind));
-                DrawText(g, string.IsNullOrEmpty(d.Name) ? "无线设备" : d.Name, _nameFont, _theme.TextPrimary,
+                UiText.DrawText(g, string.IsNullOrEmpty(d.Name) ? "无线设备" : d.Name, _nameFont, _theme.TextPrimary,
                     new RectangleF(48f, cy - 12f, 230f, 24f), _left);
                 string pct = d.Percent.HasValue ? d.Percent.Value + "%" : "—";
-                DrawText(g, pct, _pctFont, _theme.LevelColor(d.Percent, live),
+                UiText.DrawText(g, pct, _pctFont, _theme.LevelColor(d.Percent, live),
                     new RectangleF(280f, cy - 12f, 68f, 24f), _right);
             }
         }
@@ -779,7 +741,7 @@ namespace WirelessBatteryTray
                 g.DrawLine(pen, 37f, _layout.CtaTop + 19.5f, 49f, _layout.CtaTop + 19.5f);
                 DrawChevron(g, 331f, _layout.CtaTop + 21f, 4.6f, Color.FromArgb(235, 244, 255), 1.8f);
             }
-            DrawText(g, "打开电量面板", _ctaFont, Color.White,
+            UiText.DrawText(g, "打开电量面板", _ctaFont, Color.White,
                 new RectangleF(59f, _layout.CtaTop, 266f, 42f), _left);
         }
 
@@ -791,14 +753,14 @@ namespace WirelessBatteryTray
             GraphicsUtil.FillRounded(g, _theme.AccentSoft, new RectangleF(22f, ry - 14f, 28f, 28f), 8f);
             VectorIcons.DrawRefresh(g, 36f, ry, 5.8f, 0f,
                 _model.Scanning ? _theme.ButtonDisabledText : _theme.Accent, 1.8f);
-            DrawText(g, _model.Scanning ? "正在刷新…" : "立即刷新", _itemFont,
+            UiText.DrawText(g, _model.Scanning ? "正在刷新…" : "立即刷新", _itemFont,
                 _model.Scanning ? _theme.TextMuted : _theme.TextPrimary,
                 new RectangleF(60f, ry - 14f, 230f, 28f), _left);
             if (!_model.Scanning)
             {
                 GraphicsUtil.FillRounded(g, _theme.Track, new RectangleF(319f, ry - 9f, 27f, 18f), 5f);
                 GraphicsUtil.DrawRounded(g, _theme.CardBorder, 1f, new RectangleF(319f, ry - 9f, 27f, 18f), 5f);
-                DrawText(g, "F5", _smallFont, _theme.TextMuted,
+                UiText.DrawText(g, "F5", _smallFont, _theme.TextMuted,
                     new RectangleF(319f, ry - 9f, 27f, 18f), _center);
             }
 
@@ -807,12 +769,12 @@ namespace WirelessBatteryTray
                 GraphicsUtil.FillRounded(g, _theme.HoverBg, _layout.Hits[2], 12f);
             GraphicsUtil.FillRounded(g, _theme.IconTileNeutral, new RectangleF(22f, ry - 14f, 28f, 28f), 8f);
             DrawPower(g, 36f, ry, _theme.TextSecondary);
-            DrawText(g, "开机自动启动", _itemFont, _theme.TextPrimary,
+            UiText.DrawText(g, "开机自动启动", _itemFont, _theme.TextPrimary,
                 new RectangleF(60f, ry - 14f, 230f, 28f), _left);
             GraphicsUtil.FillRounded(g, _model.StartupEnabled ? _theme.Accent : _theme.Track,
                 new RectangleF(307f, ry - 10f, 40f, 20f), 10f);
             if (_model.StartupEnabled)
-                GraphicsUtil.FillRounded(g, WithAlpha(_theme.AccentHover, 110),
+            GraphicsUtil.FillRounded(g, GraphicsUtil.WithAlpha(_theme.AccentHover, 110),
                     new RectangleF(307f, ry - 10f, 40f, 20f), 10f);
             float knobX = _model.StartupEnabled ? 327.6f : 308.6f;
             using (SolidBrush knob = new SolidBrush(Color.White))
@@ -832,7 +794,7 @@ namespace WirelessBatteryTray
             if (_hot == 3) GraphicsUtil.FillRounded(g, _theme.HoverBg, _layout.Hits[3], 12f);
             GraphicsUtil.FillRounded(g, _theme.IconTileNeutral, new RectangleF(22f, ry - 14f, 28f, 28f), 8f);
             DrawDocument(g, 36f, ry, hasReport ? _theme.TextSecondary : _theme.TextMuted);
-            DrawText(g, "未覆盖设备日志", _itemFont, hasReport ? _theme.TextPrimary : _theme.TextMuted,
+            UiText.DrawText(g, "未覆盖设备日志", _itemFont, hasReport ? _theme.TextPrimary : _theme.TextMuted,
                 new RectangleF(60f, ry - 14f, 230f, 28f), _left);
             if (hasReport)
             {
@@ -841,7 +803,7 @@ namespace WirelessBatteryTray
             else
             {
                 GraphicsUtil.FillRounded(g, _theme.Track, new RectangleF(313f, ry - 9f, 34f, 18f), 8f);
-                DrawText(g, "暂无", _badgeFont, _theme.TextMuted,
+                UiText.DrawText(g, "暂无", _badgeFont, _theme.TextMuted,
                     new RectangleF(313f, ry - 9f, 34f, 18f), _center);
             }
 
@@ -850,7 +812,7 @@ namespace WirelessBatteryTray
             Color reportTint = GraphicsUtil.Blend(_theme.CardBg, _theme.KindColor(DeviceKind.Mouse), 0.13);
             GraphicsUtil.FillRounded(g, reportTint, new RectangleF(22f, ry - 14f, 28f, 28f), 8f);
             DrawReportIcon(g, 36f, ry, _theme.KindColor(DeviceKind.Mouse));
-            DrawText(g, "生成错误报告…", _itemFont, _theme.TextPrimary,
+            UiText.DrawText(g, "生成错误报告…", _itemFont, _theme.TextPrimary,
                 new RectangleF(60f, ry - 14f, 250f, 28f), _left);
             DrawChevron(g, 337f, ry, 4.2f, _theme.TextMuted, 1.6f);
 
@@ -859,7 +821,7 @@ namespace WirelessBatteryTray
             Color exitTint = GraphicsUtil.Blend(_theme.CardBg, _theme.Danger, 0.12);
             GraphicsUtil.FillRounded(g, exitTint, new RectangleF(22f, ry - 14f, 28f, 28f), 8f);
             DrawExitIcon(g, 36f, ry, _theme.Danger);
-            DrawText(g, "退出", _itemFont, _theme.Danger,
+            UiText.DrawText(g, "退出", _itemFont, _theme.Danger,
                 new RectangleF(60f, ry - 14f, 230f, 28f), _left);
         }
 
@@ -941,7 +903,7 @@ namespace WirelessBatteryTray
                     using (Graphics g = Graphics.FromImage(raw))
                         g.CopyFromScreen(rect.Left, rect.Top, 0, 0, new Size(w, h));
                     int radius = Math.Max(5, (int)Math.Round(36f * _scale));
-                    _backdropBlur = BlurBackdrop(raw, radius);
+                    _backdropBlur = BackdropEffects.Blur(raw, radius);
                 }
             }
             catch (Exception ex)
@@ -958,80 +920,6 @@ namespace WirelessBatteryTray
             if (old != null) { try { old.Dispose(); } catch { } }
         }
 
-        private static Bitmap BlurBackdrop(Bitmap source, int radius)
-        {
-            int w = source.Width, h = source.Height, count = w * h;
-            Rectangle all = new Rectangle(0, 0, w, h);
-            int[] pixels = new int[count];
-            BitmapData data = source.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try { Marshal.Copy(data.Scan0, pixels, 0, count); }
-            finally { source.UnlockBits(data); }
-            int[] temp = new int[count];
-            for (int pass = 0; pass < 5; pass++)
-            {
-                BlurHorizontal(pixels, temp, w, h, radius);
-                BlurVertical(temp, pixels, w, h, radius);
-            }
-            Bitmap blurred = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            BitmapData outData = blurred.LockBits(all, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-            try { Marshal.Copy(pixels, 0, outData.Scan0, count); }
-            finally { blurred.UnlockBits(outData); }
-            return blurred;
-        }
-
-        private static void BlurHorizontal(int[] src, int[] dst, int w, int h, int r)
-        {
-            int window = r * 2 + 1;
-            Parallel.For(0, h, y =>
-            {
-                int row = y * w, sa = 0, sr = 0, sg = 0, sb = 0;
-                for (int k = -r; k <= r; k++)
-                {
-                    int p = src[row + Math.Max(0, Math.Min(w - 1, k))];
-                    sa += (p >> 24) & 255; sr += (p >> 16) & 255;
-                    sg += (p >> 8) & 255; sb += p & 255;
-                }
-                for (int x = 0; x < w; x++)
-                {
-                    dst[row + x] = ((sa / window) << 24) | ((sr / window) << 16) |
-                        ((sg / window) << 8) | (sb / window);
-                    int outgoing = src[row + Math.Max(0, x - r)];
-                    int incoming = src[row + Math.Min(w - 1, x + r + 1)];
-                    sa += ((incoming >> 24) & 255) - ((outgoing >> 24) & 255);
-                    sr += ((incoming >> 16) & 255) - ((outgoing >> 16) & 255);
-                    sg += ((incoming >> 8) & 255) - ((outgoing >> 8) & 255);
-                    sb += (incoming & 255) - (outgoing & 255);
-                }
-            });
-        }
-
-        private static void BlurVertical(int[] src, int[] dst, int w, int h, int r)
-        {
-            int window = r * 2 + 1;
-            Parallel.For(0, w, x =>
-            {
-                int sa = 0, sr = 0, sg = 0, sb = 0;
-                for (int k = -r; k <= r; k++)
-                {
-                    int p = src[Math.Max(0, Math.Min(h - 1, k)) * w + x];
-                    sa += (p >> 24) & 255; sr += (p >> 16) & 255;
-                    sg += (p >> 8) & 255; sb += p & 255;
-                }
-                for (int y = 0; y < h; y++)
-                {
-                    int index = y * w + x;
-                    dst[index] = ((sa / window) << 24) | ((sr / window) << 16) |
-                        ((sg / window) << 8) | (sb / window);
-                    int outgoing = src[Math.Max(0, y - r) * w + x];
-                    int incoming = src[Math.Min(h - 1, y + r + 1) * w + x];
-                    sa += ((incoming >> 24) & 255) - ((outgoing >> 24) & 255);
-                    sr += ((incoming >> 16) & 255) - ((outgoing >> 16) & 255);
-                    sg += ((incoming >> 8) & 255) - ((outgoing >> 8) & 255);
-                    sb += (incoming & 255) - (outgoing & 255);
-                }
-            });
-        }
-
         private void EnsureSurface()
         {
             if (_surface != null && _surfaceGraphics != null && _roundedMask != null &&
@@ -1039,22 +927,7 @@ namespace WirelessBatteryTray
             ReleaseSurface();
             _surface = new Bitmap(_winWidth, _winHeight, PixelFormat.Format32bppPArgb);
             _surfaceGraphics = Graphics.FromImage(_surface);
-            _roundedMask = BuildRoundedMask(_winWidth, _winHeight);
-        }
-
-        private Bitmap BuildRoundedMask(int w, int h)
-        {
-            Bitmap mask = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            using (Graphics g = Graphics.FromImage(mask))
-            {
-                g.Clear(Color.Transparent);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                using (GraphicsPath shape = GraphicsUtil.RoundedRect(new RectangleF(0f, 0f, w, h), CornerRadius * _scale))
-                using (SolidBrush white = new SolidBrush(Color.White))
-                    g.FillPath(white, shape);
-            }
-            return mask;
+            _roundedMask = BackdropEffects.BuildRoundedMask(_winWidth, _winHeight, CornerRadius * _scale);
         }
 
         private void RedrawLayered()
@@ -1065,45 +938,13 @@ namespace WirelessBatteryTray
                 EnsureSurface();
                 Render(_surfaceGraphics);
                 _surfaceGraphics.Flush();
-                ApplyRoundedMask();
+                BackdropEffects.ApplyRoundedMask(_surface, _roundedMask);
                 DiscardLayeredBitmap();
                 PushLayeredSurface();
             }
             catch (Exception ex)
             {
                 Logger.Error("绘制托盘菜单失败。", ex);
-            }
-        }
-
-        private void ApplyRoundedMask()
-        {
-            if (_surface == null || _roundedMask == null) return;
-            Rectangle all = new Rectangle(0, 0, _surface.Width, _surface.Height);
-            BitmapData pixels = _surface.LockBits(all, ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
-            BitmapData mask = _roundedMask.LockBits(all, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                for (int y = 0; y < all.Height; y++)
-                {
-                    IntPtr pRow = IntPtr.Add(pixels.Scan0, y * pixels.Stride);
-                    IntPtr mRow = IntPtr.Add(mask.Scan0, y * mask.Stride);
-                    for (int x = 0; x < all.Width; x++)
-                    {
-                        int a = (Marshal.ReadInt32(mRow, x * 4) >> 24) & 255;
-                        if (a == 255) continue;
-                        if (a == 0) { Marshal.WriteInt32(pRow, x * 4, 0); continue; }
-                        int p = Marshal.ReadInt32(pRow, x * 4);
-                        int b = ((p & 255) * a) / 255;
-                        int g = (((p >> 8) & 255) * a) / 255;
-                        int r = (((p >> 16) & 255) * a) / 255;
-                        Marshal.WriteInt32(pRow, x * 4, (a << 24) | (r << 16) | (g << 8) | b);
-                    }
-                }
-            }
-            finally
-            {
-                _surface.UnlockBits(pixels);
-                _roundedMask.UnlockBits(mask);
             }
         }
 

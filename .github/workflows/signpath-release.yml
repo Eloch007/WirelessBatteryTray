@@ -12,6 +12,10 @@ permissions:
 
 jobs:
   sign-and-release:
+    # Signing stays opt-in until its repository variables are configured. This keeps
+    # ordinary version tags from failing when the SignPath application is still pending;
+    # once configured, the same tag trigger runs the signed release path.
+    if: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG != '' }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
