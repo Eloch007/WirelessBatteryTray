@@ -21,3 +21,6 @@ obj/
 *.suo
 Thumbs.db
 Desktop.ini
+
+# Local-only pre-optimization README backup
+/README-优化前-v2.7.1.md

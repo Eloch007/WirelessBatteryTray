@@ -87,6 +87,9 @@ namespace WirelessBatteryTray
         private static readonly IntPtr TimerAnim = new IntPtr(1);
         private const int ShowAnimDurationMs = 260;
         private const int HideAnimDurationMs = 180;
+        private const int SwitchShowDelayMs = 60;
+        private const int SwitchShowDurationMs = 220;
+        private const int SwitchHideDurationMs = 160;
         private bool _showAnimating;
         private int _showAnimStart;
         private bool _hideAnimating;
@@ -382,6 +385,15 @@ namespace WirelessBatteryTray
             if (!_showAnimating) return 1f;
             if (_showAnimStart == 0) return 0f;
             uint elapsed = unchecked((uint)(Environment.TickCount - _showAnimStart));
+            if (_showSlideX != 0f)
+            {
+                if (elapsed <= SwitchShowDelayMs) return 0f;
+                elapsed -= SwitchShowDelayMs;
+                if (elapsed >= SwitchShowDurationMs) return 1f;
+                float switched = elapsed / (float)SwitchShowDurationMs;
+                float switchedInv = 1f - switched;
+                return 1f - switchedInv * switchedInv * switchedInv;
+            }
             if (elapsed >= ShowAnimDurationMs) return 1f;
             float t = elapsed / (float)ShowAnimDurationMs;
             // Ease-out cubic: snappy first frames, soft landing (same 260 ms timeline).
@@ -393,6 +405,13 @@ namespace WirelessBatteryTray
         {
             if (!_hideAnimating) return 0f;
             uint elapsed = unchecked((uint)(Environment.TickCount - _hideAnimStart));
+            if (_hideSlideX != 0f)
+            {
+                if (elapsed >= SwitchHideDurationMs) return 1f;
+                float fast = elapsed / (float)SwitchHideDurationMs;
+                float fastInv = 1f - fast;
+                return 1f - fastInv * fastInv * fastInv;
+            }
             if (elapsed >= HideAnimDurationMs) return 1f;
             float t = elapsed / (float)HideAnimDurationMs;
             return t * t;
