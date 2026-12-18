@@ -46,7 +46,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 `
   -InstallDir "D:\Apps\WirelessBatteryTray" -Quiet -NoStart -NoAutoStart
 ```
 
-**SmartScreen 提示**：当前公开构建仍未签名。确认文件来源可信后选择「更多信息 → 仍要运行」，或从源码自行构建。代码签名申请与发布流程见 [docs/SIGNPATH.md](docs/SIGNPATH.md)。
+**签名状态**：v2.8.0 尚未获得 SignPath 签名，是未签名构建。Windows SmartScreen 可能提示确认来源；确认文件来源和 SHA-256 校验和可信后，可选择「更多信息 → 仍要运行」，或从源码自行构建。Smart App Control 也可能阻止未签名程序。代码签名申请流程见 [docs/SIGNPATH.md](docs/SIGNPATH.md)。
 
 ## 使用
 
@@ -111,7 +111,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 `
 - 删除未使用的旧 Win32 原生菜单 API、常量和辅助函数，并清理不再需要的 `using`。
 - 本机构建对比：`WirelessBatteryTray.exe` 从 189,440 字节降到 185,344 字节（约 2.2%）。
 - 发布 v2.8.0 的 GitHub Release，附安装包、源码包、`SHA256SUMS.txt` 和安装教程；README 的下载入口同步切换到 `Releases/latest`。
-- SignPath 签名工作流增加配置门槛：未配置签名变量时自动跳过，普通版本 tag 仍可正常发布未签名 Release。
+- 本版本为未签名构建，尚未获得 SignPath 签名；签名工作流会保留，待申请和凭据配置完成后再启用。
 - 只做体积与代码结构整理；界面、设备支持、安装与使用方式均不变。
 
 ### v2.7 更新合集（v2.7.0 → v2.7.1）
